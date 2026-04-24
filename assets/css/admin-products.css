@@ -1,0 +1,145 @@
+/**
+ * Products Management metabox styles.
+ *
+ * @package coinsnap-bitcoin-booking-form
+ */
+
+/* --------------------------------------------------------------------------
+   Products table
+   -------------------------------------------------------------------------- */
+
+.coinsnapbbf-products-table {
+	width: 100%;
+	border-collapse: collapse;
+	margin-bottom: 12px;
+}
+
+.coinsnapbbf-products-table thead th {
+	background: #f0f0f1;
+	border-bottom: 1px solid #c3c4c7;
+	padding: 8px 10px;
+	font-weight: 600;
+	text-align: left;
+	font-size: 13px;
+}
+
+.coinsnapbbf-products-table tbody tr.coinsnapbbf-product-row {
+	border-bottom: 1px solid #e5e5e5;
+	transition: background 0.15s ease;
+}
+
+.coinsnapbbf-products-table tbody tr.coinsnapbbf-product-row:hover {
+	background: #f9f9f9;
+}
+
+.coinsnapbbf-products-table td {
+	padding: 8px 10px;
+	vertical-align: middle;
+}
+
+/* Column widths */
+.coinsnapbbf-products-table .coinsnapbbf-col-num,
+.coinsnapbbf-products-table .coinsnapbbf-sort-number {
+	width: 36px;
+	text-align: center;
+	font-weight: 600;
+	color: #50575e;
+}
+
+.coinsnapbbf-products-table .coinsnapbbf-col-price {
+	width: 130px;
+}
+
+.coinsnapbbf-products-table .coinsnapbbf-col-toggle {
+	width: 80px;
+	text-align: center;
+}
+
+.coinsnapbbf-products-table .coinsnapbbf-col-remove {
+	width: 44px;
+	text-align: center;
+}
+
+/* Price input */
+.coinsnapbbf-price-input {
+	width: 110px;
+}
+
+/* --------------------------------------------------------------------------
+   Enable / Disable toggle switch
+   -------------------------------------------------------------------------- */
+
+.coinsnapbbf-toggle {
+	position: relative;
+	display: inline-block;
+	width: 42px;
+	height: 24px;
+	vertical-align: middle;
+	cursor: pointer;
+}
+
+.coinsnapbbf-toggle input {
+	opacity: 0;
+	width: 0;
+	height: 0;
+	position: absolute;
+}
+
+.coinsnapbbf-toggle-slider {
+	position: absolute;
+	inset: 0;
+	background: #c3c4c7;
+	border-radius: 24px;
+	transition: background 0.2s ease;
+}
+
+.coinsnapbbf-toggle-slider::before {
+	content: "";
+	position: absolute;
+	width: 18px;
+	height: 18px;
+	left: 3px;
+	top: 3px;
+	background: #fff;
+	border-radius: 50%;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+	transition: transform 0.2s ease;
+}
+
+.coinsnapbbf-toggle input:checked + .coinsnapbbf-toggle-slider {
+	background: #2271b1;
+}
+
+.coinsnapbbf-toggle input:checked + .coinsnapbbf-toggle-slider::before {
+	transform: translateX(18px);
+}
+
+.coinsnapbbf-toggle input:focus + .coinsnapbbf-toggle-slider {
+	outline: 2px solid #2271b1;
+	outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Remove button
+   -------------------------------------------------------------------------- */
+
+.coinsnapbbf-remove-product {
+	color: #b32d2e !important;
+	border-color: #b32d2e !important;
+	padding: 2px 8px !important;
+	line-height: 1.8 !important;
+	min-height: unset !important;
+}
+
+.coinsnapbbf-remove-product:hover {
+	background: #b32d2e !important;
+	color: #fff !important;
+}
+
+/* --------------------------------------------------------------------------
+   Add Product button
+   -------------------------------------------------------------------------- */
+
+#coinsnapbbf-add-product {
+	margin-top: 4px;
+}

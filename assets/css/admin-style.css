@@ -1,0 +1,58 @@
+/* Coinsnap Bitcoin Booking Form - Admin Styles */
+/* Extends coinsnap-core admin.css (csc-* classes loaded separately) */
+
+/* =============================================
+   Bookings List Table
+   ============================================= */
+
+.coinsnapbbf-status-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 12px;
+	font-size: 12px;
+	font-weight: 600;
+	text-transform: capitalize;
+	line-height: 1.6;
+}
+
+.coinsnapbbf-status-paid    { background: #edfcf2; color: #00a32a; }
+.coinsnapbbf-status-settled { background: #edfcf2; color: #00a32a; }
+.coinsnapbbf-status-pending { background: #fcf9e8; color: #996800; }
+.coinsnapbbf-status-expired { background: #f0f0f1; color: #50575e; }
+.coinsnapbbf-status-failed  { background: #fce8e8; color: #b32d2e; }
+
+/* =============================================
+   Shortcode copy widget (Booking Form CPT edit)
+   ============================================= */
+
+.coinsnapbbf-shortcode-copy {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 14px;
+	background: #f6f7f7;
+	border: 1px solid #dcdcde;
+	border-radius: 6px;
+	cursor: pointer;
+	transition: all 0.15s ease;
+}
+
+.coinsnapbbf-shortcode-copy:hover {
+	background: #f0f0f1;
+	border-color: #c3c4c7;
+}
+
+.coinsnapbbf-shortcode-copy code {
+	font-family: 'SF Mono', SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace;
+	font-size: 13px;
+	font-weight: 500;
+	color: #1d2327;
+}
+
+/* =============================================
+   Misc helpers
+   ============================================= */
+
+.coinsnapConnectionStatus {
+	display: none;
+}
