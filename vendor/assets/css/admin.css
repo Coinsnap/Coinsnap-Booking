@@ -287,12 +287,16 @@
 .csc-field-row input[type="text"],
 .csc-field-row input[type="url"],
 .csc-field-row input[type="password"],
+.csc-field-row input[type="number"],
 .csc-field-row select {
+  box-sizing: border-box;
   width: 100%;
   max-width: 100%;
   padding: 10px 12px;
   font-size: 14px;
   line-height: 1.5;
+  min-height: 0;
+  height: auto;
   border: 1px solid #c3c4c7;
   border-radius: 4px;
   background: #fff;
@@ -305,6 +309,7 @@
 .csc-field-row input[type="text"]:focus,
 .csc-field-row input[type="url"]:focus,
 .csc-field-row input[type="password"]:focus,
+.csc-field-row input[type="number"]:focus,
 .csc-field-row select:focus {
   border-color: #2271b1;
   box-shadow: 0 0 0 1px #2271b1;
@@ -322,6 +327,17 @@
   background-repeat: no-repeat;
   background-position: right 12px center;
   padding-right: 36px;
+}
+
+/* Hide native spinners on number inputs so they match text inputs */
+.csc-field-row input[type="number"]::-webkit-outer-spin-button,
+.csc-field-row input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.csc-field-row input[type="number"] {
+  -moz-appearance: textfield;
 }
 
 /* BTCPay Generate API Key button */
@@ -388,7 +404,8 @@
   padding-bottom: 0;
 }
 
-.csc-card--compact .csc-field-row select {
+.csc-card--compact .csc-field-row select,
+.csc-card--compact .csc-field-row input[type="number"] {
   max-width: 240px;
 }
 
@@ -419,7 +436,7 @@
   user-select: none;
 }
 
-/* Tab navigation — reusable across all plugin pages */
+/* Tab navigation â€” reusable across all plugin pages */
 .csc-tabs {
   display: flex;
   background: #f0f0f1;
@@ -479,7 +496,7 @@
   animation: csc-fadeIn 0.25s ease;
 }
 
-/* Form fields inside cards — reusable field row layout */
+/* Form fields inside cards â€” reusable field row layout */
 .csc-form-fields .csc-field-row {
   display: flex;
   flex-direction: column;
@@ -505,7 +522,7 @@
   margin: 0;
 }
 
-/* Checkbox rows — inline layout */
+/* Checkbox rows â€” inline layout */
 .csc-form-fields .csc-field-row:has(.csc-field-input > input[type="checkbox"]) {
   flex-direction: row-reverse;
   justify-content: flex-end;
@@ -1005,4 +1022,45 @@
 
 .csc-admin-page .notice-info {
   border-left-color: #00a0d2;
+}
+
+/* --- Bitcoin Discount card ----------------------------------------- */
+
+.csc-discount-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.csc-discount-fields--hidden {
+  display: none;
+}
+
+#csc-discount-fields {
+  display: block;
+}
+
+.csc-field-row .csc-discount-select,
+.csc-field-row .csc-discount-value-input {
+  max-width: 240px;
+}
+
+.csc-discount-inline {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.csc-discount-inline__col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.csc-discount-inline__col label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2327;
+  line-height: 1.4;
 }

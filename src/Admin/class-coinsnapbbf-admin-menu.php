@@ -32,8 +32,8 @@ class CoinsnapBBF_Admin_Menu {
 	 */
 	public static function register(): void {
 		add_menu_page(
-			__( 'Bookings', 'coinsnap-bitcoin-booking-form' ),
-			__( 'Bookings', 'coinsnap-bitcoin-booking-form' ),
+			__( 'Bitcoin Bookings', 'coinsnap-bitcoin-booking-form' ),
+			__( 'Bitcoin Bookings', 'coinsnap-bitcoin-booking-form' ),
 			'manage_options',
 			CoinsnapBBF_Constants::MENU_SLUG,
 			array( __CLASS__, 'render_bookings_page' ),

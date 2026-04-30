@@ -35,10 +35,34 @@
 			total += parseFloat( $( this ).data( 'price' ) ) || 0;
 		} );
 
-		$wrap.find( '.coinsnapbbf-total-value' ).text( formatPrice( total ) );
+		var currency = $wrap.data( 'currency' ) || '';
+
+		$wrap.find( '.coinsnapbbf-total-value' ).text( formatPrice( total ) + ' ' + currency );
 
 		// Visual emphasis when something is selected.
 		$wrap.find( '.coinsnapbbf-total-bar' ).toggleClass( 'has-total', total > 0 );
+
+		// Bitcoin Discount box.
+		var $discountBox = $wrap.find( '.coinsnapbbf-discount-box' );
+		if ( $discountBox.length && $wrap.data( 'discount-enabled' ) === 1 ) {
+			if ( total > 0 ) {
+				var discountType  = $wrap.data( 'discount-type' );
+				var discountValue = parseFloat( $wrap.data( 'discount-value' ) ) || 0;
+				var btcPrice;
+
+				if ( discountType === 'percentage' ) {
+					btcPrice = total * ( 1 - discountValue / 100 );
+				} else {
+					btcPrice = Math.max( 0, total - discountValue );
+				}
+
+				$discountBox.find( '.coinsnapbbf-discount-regular-price' ).text( formatPrice( total ) + ' ' + currency );
+				$discountBox.find( '.coinsnapbbf-discount-btc-price' ).text( formatPrice( btcPrice ) + ' ' + currency );
+				$discountBox.show();
+			} else {
+				$discountBox.hide();
+			}
+		}
 	}
 
 	/**

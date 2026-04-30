@@ -41,6 +41,9 @@ class SettingsPage {
 			'theme'                        => 'light',
 			'log_level'                    => 'error',
 			'disable_webhook_verification' => false,
+			'bitcoin_discount_enabled'     => false,
+			'bitcoin_discount_type'        => 'percentage',
+			'bitcoin_discount_value'       => 0.0,
 		);
 
 		$opts = get_option( $inst->option_key(), array() );
@@ -284,6 +287,21 @@ class SettingsPage {
 	}
 
 	/**
+	 * Return discount settings array for a plugin instance.
+	 *
+	 * @param PluginInstance $inst Plugin instance.
+	 * @return array { enabled: bool, type: string, value: float }
+	 */
+	public static function get_discount_settings( PluginInstance $inst ): array {
+		$s = self::get_settings_for( $inst );
+		return array(
+			'enabled' => ! empty( $s['bitcoin_discount_enabled'] ),
+			'type'    => $s['bitcoin_discount_type'] ?? 'percentage',
+			'value'   => (float) ( $s['bitcoin_discount_value'] ?? 0.0 ),
+		);
+	}
+
+	/**
 	 * Sanitize settings input for a plugin instance.
 	 *
 	 * @param PluginInstance $inst  Plugin instance.
@@ -331,6 +349,17 @@ class SettingsPage {
 
 		// Sanitize boolean fields.
 		$sanitized['disable_webhook_verification'] = isset( $input['disable_webhook_verification'] ) && $input['disable_webhook_verification'];
+
+		// Sanitize Bitcoin Discount fields.
+		$sanitized['bitcoin_discount_enabled'] = ! empty( $input['bitcoin_discount_enabled'] );
+		if ( isset( $input['bitcoin_discount_type'] ) ) {
+			$sanitized['bitcoin_discount_type'] = in_array( $input['bitcoin_discount_type'], array( 'percentage', 'fixed' ), true )
+				? $input['bitcoin_discount_type']
+				: 'percentage';
+		}
+		if ( isset( $input['bitcoin_discount_value'] ) ) {
+			$sanitized['bitcoin_discount_value'] = max( 0.0, (float) $input['bitcoin_discount_value'] );
+		}
 
 		// Clear connection transients so next admin page load re-checks.
 		$old        = self::get_settings_for( $inst );
@@ -577,6 +606,65 @@ class SettingsPage {
 					</div>
 				</div>
 				<?php endif; ?>
+
+				<!-- Bitcoin Discount Card -->
+				<div class="csc-card">
+					<div class="csc-card-header">
+						<h2><?php esc_html_e( 'Bitcoin Discount', 'coinsnap-core' ); ?></h2>
+						<p class="description"><?php esc_html_e( 'Offer a discount when customers pay with Bitcoin.', 'coinsnap-core' ); ?></p>
+					</div>
+					<div class="csc-card-body">
+						<div class="csc-field-row">
+							<label class="csc-discount-toggle">
+								<input type="checkbox"
+									id="csc-bitcoin-discount-enabled"
+									name="<?php echo esc_attr( $option_key ); ?>[bitcoin_discount_enabled]"
+									value="1"
+									<?php checked( ! empty( $s['bitcoin_discount_enabled'] ) ); ?>
+								/>
+								<?php esc_html_e( 'Enable Bitcoin Discount', 'coinsnap-core' ); ?>
+							</label>
+						</div>
+						<div id="csc-discount-fields" class="<?php echo empty( $s['bitcoin_discount_enabled'] ) ? 'csc-discount-fields--hidden' : ''; ?>">
+							<div class="csc-field-row">
+								<div class="csc-discount-inline">
+									<div class="csc-discount-inline__col">
+										<label for="csc-bitcoin-discount-type"><?php esc_html_e( 'Discount Type', 'coinsnap-core' ); ?></label>
+										<select id="csc-bitcoin-discount-type"
+											name="<?php echo esc_attr( $option_key ); ?>[bitcoin_discount_type]"
+											class="csc-discount-select">
+											<option value="percentage" <?php selected( $s['bitcoin_discount_type'] ?? 'percentage', 'percentage' ); ?>><?php esc_html_e( 'Percentage (%)', 'coinsnap-core' ); ?></option>
+											<option value="fixed" <?php selected( $s['bitcoin_discount_type'] ?? 'percentage', 'fixed' ); ?>><?php esc_html_e( 'Fixed Amount', 'coinsnap-core' ); ?></option>
+										</select>
+									</div>
+									<div class="csc-discount-inline__col">
+										<label for="csc-bitcoin-discount-value"><?php esc_html_e( 'Value', 'coinsnap-core' ); ?></label>
+										<input type="number"
+											id="csc-bitcoin-discount-value"
+											name="<?php echo esc_attr( $option_key ); ?>[bitcoin_discount_value]"
+											value="<?php echo esc_attr( (string) ( $s['bitcoin_discount_value'] ?? 0 ) ); ?>"
+											min="0"
+											step="0.01"
+											class="csc-discount-value-input"
+										/>
+									</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<script>
+				( function() {
+					var chk    = document.getElementById( 'csc-bitcoin-discount-enabled' );
+					var fields = document.getElementById( 'csc-discount-fields' );
+					if ( chk && fields ) {
+						chk.addEventListener( 'change', function() {
+							fields.classList.toggle( 'csc-discount-fields--hidden', ! chk.checked );
+						} );
+					}
+				} )();
+				</script>
 
 				<!-- Sticky Save Bar -->
 				<div class="csc-save-bar">

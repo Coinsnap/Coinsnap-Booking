@@ -64,6 +64,7 @@ class CoinsnapBBF_Services_Webhook_Handler {
 		$inst        = ProviderFactory::make_instance();
 		$table_name  = PaymentTable::table_name( $inst, $wpdb );
 		$pay_status  = ( 'settled' === $status ) ? 'paid' : $status;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- write; cache invalidated by update_status() above.
 		$wpdb->update(
 			$table_name,
 			array(
@@ -149,6 +150,7 @@ class CoinsnapBBF_Services_Webhook_Handler {
 
 		/* translators: 1: booking form title, 2: invoice ID */
 		$subject = sprintf(
+			/* translators: 1: booking form title, 2: invoice ID */
 			__( '[Booking] Payment settled – %1$s (Invoice #%2$s)', 'coinsnap-bitcoin-booking-form' ),
 			$form_title,
 			$invoice_id
@@ -222,26 +224,26 @@ table.products td { padding: 8px 10px; border-bottom: 1px solid #eee; vertical-a
     <p><?php echo esc_html( $form_title ); ?></p>
     <p>
       <strong><?php esc_html_e( 'Invoice ID:', 'coinsnap-bitcoin-booking-form' ); ?></strong>
-      <?php echo $invoice_id; /* already escaped */ ?>
+      <?php echo esc_html( $invoice_id ); ?>
     </p>
     <p>
       <strong><?php esc_html_e( 'Date:', 'coinsnap-bitcoin-booking-form' ); ?></strong>
-      <?php echo $created_at; /* already escaped */ ?>
+      <?php echo esc_html( $created_at ); ?>
     </p>
 
     <h2><?php esc_html_e( 'Customer Details', 'coinsnap-bitcoin-booking-form' ); ?></h2>
     <p>
       <strong><?php esc_html_e( 'Name:', 'coinsnap-bitcoin-booking-form' ); ?></strong>
-      <?php echo $name; /* already escaped */ ?>
+      <?php echo esc_html( $name ); ?>
     </p>
     <p>
       <strong><?php esc_html_e( 'Email:', 'coinsnap-bitcoin-booking-form' ); ?></strong>
-      <a href="mailto:<?php echo $email; ?>"><?php echo $email; ?></a>
+      <a href="mailto:<?php echo esc_attr( $email ); ?>"><?php echo esc_html( $email ); ?></a>
     </p>
     <?php if ( '' !== $notes_raw ) : ?>
     <p>
       <strong><?php esc_html_e( 'Notes:', 'coinsnap-bitcoin-booking-form' ); ?></strong><br />
-      <?php echo $notes; /* nl2br + esc_html applied above */ ?>
+      <?php echo wp_kses( $notes, array( 'br' => array() ) ); ?>
     </p>
     <?php endif; ?>
 

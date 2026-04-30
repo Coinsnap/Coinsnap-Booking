@@ -98,8 +98,8 @@ class CoinsnapBBF_Admin_Bookings_Page {
 				printf(
 					/* translators: 1: displayed row count, 2: total matching count */
 					esc_html__( 'Showing %1$s of %2$s booking(s).', 'coinsnap-bitcoin-booking-form' ),
-					'<strong>' . number_format_i18n( count( $rows ) ) . '</strong>',
-					'<strong>' . number_format_i18n( $total ) . '</strong>'
+				'<strong>' . esc_html( number_format_i18n( count( $rows ) ) ) . '</strong>',
+				'<strong>' . esc_html( number_format_i18n( $total ) ) . '</strong>'
 				);
 				?>
 			</p>
@@ -536,7 +536,7 @@ class CoinsnapBBF_Admin_Bookings_Page {
 							/* translators: %s: number of bookings */
 							_n( '%s booking', '%s bookings', $total, 'coinsnap-bitcoin-booking-form' )
 						),
-						number_format_i18n( $total )
+						esc_html( number_format_i18n( $total ) )
 					);
 					?>
 				</span>

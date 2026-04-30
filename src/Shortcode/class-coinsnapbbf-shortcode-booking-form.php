@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace CoinsnapBBF\Shortcode;
 
 use CoinsnapBBF\CoinsnapBBF_Constants;
+use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory as ProviderFactory;
+use CoinsnapCore\Admin\SettingsPage;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -104,6 +106,20 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 		$cancel_url   = esc_url( $payment_meta['cancel_url'] ?? '' );
 		$success_url  = esc_url( $payment_meta['success_url'] ?? '' ) ?: esc_url( home_url( '/' ) );
 
+		// Bitcoin Discount settings from core.
+		$discount        = SettingsPage::get_discount_settings( ProviderFactory::make_instance() );
+		$discount_active = $discount['enabled'] && $discount['value'] > 0.0;
+		$discount_label  = '';
+		if ( $discount_active ) {
+			if ( 'percentage' === $discount['type'] ) {
+				/* translators: %s: discount percentage e.g. "10" */
+				$discount_label = sprintf( __( 'Bitcoin Price (%s%% Discount):', 'coinsnap-bitcoin-booking-form' ), number_format( $discount['value'], 0 ) );
+			} else {
+				/* translators: 1: discount amount 2: currency code */
+				$discount_label = sprintf( __( 'Bitcoin Price (%1$s %2$s Discount):', 'coinsnap-bitcoin-booking-form' ), number_format( $discount['value'], 2, '.', '' ), $currency );
+			}
+		}
+
 		// Unique instance ID.
 		static $instance = 0;
 		++$instance;
@@ -119,14 +135,20 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 			id="<?php echo esc_attr( $uid ); ?>"
 			class="coinsnapbbf-form-wrap"
 			data-mode="multi"
-			data-rest-url="<?php echo $rest_url; /* already escaped */ ?>"
-			data-rest-status-url="<?php echo $rest_status_url; /* already escaped */ ?>"
+			data-rest-url="<?php echo esc_url( $rest_url ); ?>"
+			data-rest-status-url="<?php echo esc_url( $rest_status_url ); ?>"
 			data-nonce="<?php echo esc_attr( $nonce ); ?>"
 			data-form-id="<?php echo esc_attr( $form_id ); ?>"
 			data-currency="<?php echo esc_attr( $currency ); ?>"
 			data-success-url="<?php echo esc_attr( $success_url ); ?>"
+			data-discount-enabled="<?php echo $discount_active ? '1' : '0'; ?>"
+			data-discount-type="<?php echo esc_attr( $discount['type'] ); ?>"
+			data-discount-value="<?php echo esc_attr( (string) $discount['value'] ); ?>"
 			<?php if ( $cancel_url ) { echo 'data-cancel-url="' . esc_attr( $cancel_url ) . '"'; } ?>
 		>
+
+			<?php /* ── Form title ──────────────────────────────────────────── */ ?>
+			<h2 class="coinsnapbbf-form-title"><?php echo esc_html( $post->post_title ); ?></h2>
 
 			<?php /* ── Products list ────────────────────────────────────────── */ ?>
 			<div class="coinsnapbbf-products" role="list">
@@ -135,10 +157,10 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 					$description = $product['description'] ?? '';
 					$input_id    = esc_attr( $uid . '-product-' . $index );
 				?>
-				<label class="coinsnapbbf-product-item" for="<?php echo $input_id; ?>" role="listitem">
+				<label class="coinsnapbbf-product-item" for="<?php echo esc_attr( $input_id ); ?>" role="listitem">
 					<input
 						type="checkbox"
-						id="<?php echo $input_id; ?>"
+						id="<?php echo esc_attr( $input_id ); ?>"
 						name="coinsnapbbf_product_<?php echo esc_attr( $uid ); ?>"
 						class="coinsnapbbf-product-control"
 						value="<?php echo esc_attr( $price ); ?>"
@@ -159,6 +181,23 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 				<span class="coinsnapbbf-total-label"><?php esc_html_e( 'Total:', 'coinsnap-bitcoin-booking-form' ); ?></span>
 				<span class="coinsnapbbf-total-value">0.00 <?php echo esc_html( $currency ); ?></span>
 			</div>
+
+			<?php /* ── Bitcoin Discount box ────────────────────────────────── */ ?>
+			<?php if ( $discount_active ) : ?>
+			<div class="coinsnapbbf-discount-box" aria-live="polite" style="display:none;">
+				<div class="coinsnapbbf-discount-row coinsnapbbf-discount-regular">
+					<span><?php esc_html_e( 'Regular Price:', 'coinsnap-bitcoin-booking-form' ); ?></span>
+					<span class="coinsnapbbf-discount-regular-price">0.00 <?php echo esc_html( $currency ); ?></span>
+				</div>
+				<div class="coinsnapbbf-discount-row coinsnapbbf-discount-btc">
+					<span class="coinsnapbbf-discount-btc-label">
+						<svg class="coinsnapbbf-discount-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.612 15.443c-.386.198-.824-.149-.746-.592l.83-4.73L.173 6.765c-.329-.314-.158-.888.283-.95l4.898-.696L7.538.792c.197-.39.73-.39.927 0l2.184 4.327 4.898.696c.441.062.612.636.282.95l-3.522 3.356.83 4.73c.078.443-.36.79-.746.592L8 13.187l-4.389 2.256z"/></svg>
+						<?php echo esc_html( $discount_label ); ?>
+					</span>
+					<span class="coinsnapbbf-discount-btc-price">0.00 <?php echo esc_html( $currency ); ?></span>
+				</div>
+			</div>
+			<?php endif; ?>
 
 			<?php /* ── Checkout form ────────────────────────────────────────── */ ?>
 			<form class="coinsnapbbf-checkout-form" novalidate>

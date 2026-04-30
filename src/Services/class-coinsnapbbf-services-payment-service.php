@@ -203,6 +203,7 @@ class CoinsnapBBF_Services_Payment_Service {
 
 			$description = implode( ', ', array_column( $selected_products, 'description' ) );
 
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom shared table, no WP abstraction available.
 			$wpdb->insert(
 				$table_name,
 				array(

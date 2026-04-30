@@ -143,3 +143,100 @@
 #coinsnapbbf-add-product {
 	margin-top: 4px;
 }
+
+/* --------------------------------------------------------------------------
+   Description textarea in products table
+   -------------------------------------------------------------------------- */
+
+.coinsnapbbf-products-table td textarea.large-text {
+	width: 100%;
+	min-width: 180px;
+	resize: vertical;
+	font-size: 13px;
+	padding: 6px 8px;
+	box-sizing: border-box;
+}
+
+/* --------------------------------------------------------------------------
+   Shortcode copy button (metabox sidebar)
+   -------------------------------------------------------------------------- */
+
+.csc-shortcode-group {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.csc-shortcode-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.csc-shortcode-copy {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+	background: #f6f7f7;
+	border: 1px solid #dcdcde;
+	border-radius: 6px;
+	cursor: pointer;
+	transition: all 0.15s ease;
+	font-family: inherit;
+	font-size: inherit;
+	max-width: 100%;
+	flex-wrap: wrap;
+}
+
+.csc-shortcode-copy:hover {
+	background: #f0f0f1;
+	border-color: #c3c4c7;
+}
+
+.csc-shortcode-code {
+	font-family: 'SF Mono', SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace;
+	font-size: 12px;
+	font-weight: 500;
+	color: #1d2327;
+	word-break: break-all;
+}
+
+.csc-shortcode-icon {
+	display: inline-flex;
+	color: #a7aaad;
+	flex-shrink: 0;
+	transition: color 0.15s ease;
+}
+
+.csc-shortcode-copy:hover .csc-shortcode-icon {
+	color: #50575e;
+}
+
+.csc-shortcode-copied {
+	display: none;
+	font-size: 12px;
+	font-weight: 500;
+	color: #00a32a;
+	white-space: nowrap;
+}
+
+.csc-shortcode-copy.is-copied .csc-shortcode-icon {
+	display: none;
+}
+
+.csc-shortcode-copy.is-copied .csc-shortcode-copied {
+	display: inline;
+}
+
+.csc-shortcode-copy.is-copied {
+	border-color: #00a32a;
+	background: #edfcf2;
+}
+
+/* Payment Settings sidebar metabox field widths */
+#coinsnapbbf_payment_settings .csc-field-row input[type="url"],
+#coinsnapbbf_payment_settings .csc-field-row select {
+	width: 100%;
+}

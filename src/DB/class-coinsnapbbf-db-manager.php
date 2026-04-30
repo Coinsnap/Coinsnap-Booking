@@ -120,6 +120,7 @@ class CoinsnapBBF_DB_Manager {
 
 		$now = current_time( 'mysql' );
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom table, no WP abstraction available.
 		$result = $wpdb->insert(
 			self::table_name(),
 			array(
@@ -153,16 +154,25 @@ class CoinsnapBBF_DB_Manager {
 	public static function get_by_invoice_id( string $invoice_id ): ?array {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from our own constant.
+		$cache_key   = 'booking_invoice_' . md5( $invoice_id );
+		$cache_group = 'coinsnapbbf';
+		$cached      = wp_cache_get( $cache_key, $cache_group );
+		if ( false !== $cached ) {
+			return is_array( $cached ) ? $cached : null;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom table, no WP abstraction available.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT * FROM `' . self::table_name() . '` WHERE invoice_id = %s LIMIT 1',
+				'SELECT * FROM %i WHERE invoice_id = %s LIMIT 1',
+				self::table_name(),
 				$invoice_id
 			),
 			ARRAY_A
 		);
 
 		if ( ! is_array( $row ) ) {
+			wp_cache_set( $cache_key, 'null', $cache_group, HOUR_IN_SECONDS );
 			return null;
 		}
 
@@ -171,6 +181,8 @@ class CoinsnapBBF_DB_Manager {
 			$decoded        = json_decode( (string) $row['products'], true );
 			$row['products'] = is_array( $decoded ) ? $decoded : array();
 		}
+
+		wp_cache_set( $cache_key, $row, $cache_group, HOUR_IN_SECONDS );
 
 		return $row;
 	}
@@ -185,6 +197,7 @@ class CoinsnapBBF_DB_Manager {
 	public static function update_status( string $invoice_id, string $status ): bool {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom table, no WP abstraction available.
 		$result = $wpdb->update(
 			self::table_name(),
 			array(
@@ -195,6 +208,9 @@ class CoinsnapBBF_DB_Manager {
 			array( '%s', '%s' ),
 			array( '%s' )
 		);
+
+		// Invalidate the cached booking row so the next read reflects the new status.
+		wp_cache_delete( 'booking_invoice_' . md5( $invoice_id ), 'coinsnapbbf' );
 
 		// $wpdb->update returns false on error, 0 when no rows matched (not an error).
 		return false !== $result;
@@ -263,18 +279,26 @@ class CoinsnapBBF_DB_Manager {
 		$per_page  = max( 1, (int) $args['per_page'] );
 		$offset    = max( 0, ( (int) $args['paged'] - 1 ) * $per_page );
 
-		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		// Dynamic queries on a custom table — caching is not practical with arbitrary
+		// filter/pagination combinations; the data also changes frequently (payment events).
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter
 
-		// Total matching rows.
-		$count_sql = "SELECT COUNT(*) FROM `{$table}` {$where_sql}";
-		$total     = $params
-			? (int) $wpdb->get_var( $wpdb->prepare( $count_sql, $params ) )
-			: (int) $wpdb->get_var( $count_sql );
+		// Total matching rows — table name via %i, all user values via $params.
+		$total = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT COUNT(*) FROM %i ' . $where_sql,
+				array_merge( array( $table ), $params )
+			)
+		);
 
 		// Paginated rows.
-		$rows_sql    = "SELECT * FROM `{$table}` {$where_sql} ORDER BY id DESC LIMIT %d OFFSET %d";
-		$rows_params = array_merge( $params, array( $per_page, $offset ) );
-		$rows        = $wpdb->get_results( $wpdb->prepare( $rows_sql, $rows_params ), ARRAY_A );
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT * FROM %i ' . $where_sql . ' ORDER BY id DESC LIMIT %d OFFSET %d',
+				array_merge( array( $table ), $params, array( $per_page, $offset ) )
+			),
+			ARRAY_A
+		);
 
 		// phpcs:enable
 

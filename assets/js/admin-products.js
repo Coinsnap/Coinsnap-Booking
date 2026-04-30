@@ -57,4 +57,27 @@ jQuery( function ( $ ) {
 
 	// Set initial sort numbers on page load.
 	updateSortNumbers();
+
+	/**
+	 * Shortcode copy handler.
+	 */
+	$( document ).on( 'click', '.csc-shortcode-copy', function () {
+		var $btn = $( this );
+		var shortcode = $btn.data( 'shortcode' );
+
+		if ( navigator.clipboard && navigator.clipboard.writeText ) {
+			navigator.clipboard.writeText( shortcode );
+		} else {
+			var $temp = $( '<textarea>' );
+			$( 'body' ).append( $temp );
+			$temp.val( shortcode ).trigger( 'select' );
+			document.execCommand( 'copy' );
+			$temp.remove();
+		}
+
+		$btn.addClass( 'is-copied' );
+		setTimeout( function () {
+			$btn.removeClass( 'is-copied' );
+		}, 2000 );
+	} );
 } );

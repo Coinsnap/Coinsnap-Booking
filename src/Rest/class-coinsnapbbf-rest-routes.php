@@ -132,12 +132,21 @@ class CoinsnapBBF_Rest_Routes {
 		$inst       = CoinsnapBBF_Util_Provider_Factory::make_instance();
 		$table_name = PaymentTable::table_name( $inst, $wpdb );
 
-		$status = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT payment_status FROM {$table_name} WHERE payment_invoice_id = %s",
-				$invoice_id
-			)
-		);
+		$cache_key  = 'payment_status_' . md5( $invoice_id );
+		$cached     = wp_cache_get( $cache_key, 'coinsnapbbf' );
+		$status     = ( false !== $cached ) ? $cached : null;
+
+		if ( false === $cached ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom shared table, no WP abstraction available.
+			$status = $wpdb->get_var(
+				$wpdb->prepare(
+					'SELECT payment_status FROM %i WHERE payment_invoice_id = %s',
+					$table_name,
+					$invoice_id
+				)
+			);
+			wp_cache_set( $cache_key, (string) $status, 'coinsnapbbf', 60 );
+		}
 
 		// DB already shows paid — return immediately.
 		if ( 'paid' === $status || 'settled' === $status ) {
@@ -162,6 +171,7 @@ class CoinsnapBBF_Rest_Routes {
 		if ( $api_paid ) {
 			// Update both tables so future polls hit the fast DB path.
 			CoinsnapBBF_DB_Manager::update_status( $invoice_id, 'settled' );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- write; cache invalidated below.
 			$wpdb->update(
 				$table_name,
 				array(
@@ -170,6 +180,7 @@ class CoinsnapBBF_Rest_Routes {
 				),
 				array( 'payment_invoice_id' => $invoice_id )
 			);
+			wp_cache_delete( 'payment_status_' . md5( $invoice_id ), 'coinsnapbbf' );
 
 			// Trigger the same hooks that the webhook handler would fire,
 			// so merchant email and any other listeners still run.
