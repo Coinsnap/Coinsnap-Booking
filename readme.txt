@@ -102,7 +102,7 @@ Copy the shortcode shown in the admin (e.g. `[coinsnap_booking_form id="42"]`) a
 Open the page with your booking form, fill in the details, and click the payment button. The Coinsnap checkout will appear. Complete a test payment to verify the full flow.
 
 
-== Frequently Asked Questions ==
+=== Frequently Asked Questions ===
 
 = Do I need a Coinsnap account? =
 
@@ -140,7 +140,7 @@ Coinsnap's server must be able to reach your webhook URL to register it. On loca
 In **Settings**, change **Log Level** to **Debug**. The **Debug Tools** card will appear with options to re-register the webhook and view detailed logs under **Bitcoin Bookings → Logs**.
 
 
-== Screenshots ==
+=== Screenshots ===
 
 1. Bitcoin Booking Form embedded on a page
 2. Coinsnap checkout iframe during payment
@@ -152,7 +152,7 @@ In **Settings**, change **Log Level** to **Debug**. The **Debug Tools** card wil
 8. Transactions page
 
 
-== Changelog ==
+=== Changelog ===
 
 = 1.0.0 :: 2026-04-24 =
 * Initial release.
@@ -173,7 +173,7 @@ In **Settings**, change **Log Level** to **Debug**. The **Debug Tools** card wil
 * Debug Tools: re-register webhook button, disable webhook verification toggle, ngrok URL field for local development.
 
 
-== Upgrade Notice ==
+=== Upgrade Notice ===
 
 = 1.0.0 =
 Initial release.
