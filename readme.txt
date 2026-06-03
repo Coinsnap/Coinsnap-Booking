@@ -2,7 +2,7 @@
 
 Contributors: coinsnap
 Tags: bitcoin, lightning, booking, btcpay, coinsnap
-Tested up to: 6.9
+Tested up to: 7.0
 Stable tag: 1.0.0
 Requires at least: 6.2
 Requires PHP: 7.4

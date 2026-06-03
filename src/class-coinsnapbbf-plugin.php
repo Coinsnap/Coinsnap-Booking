@@ -64,6 +64,142 @@ class CoinsnapBBF_Plugin {
 		// Register BTCPay OAuth callback handler.
 		BTCPayAuthorizer::register_callback( ProviderFactory::make_instance() );
 
+		// Intercept popup mode before vendor handler fires at priority 10.
+		add_action(
+			'template_redirect',
+			function () {
+				global $wp_query;
+
+				$inst     = ProviderFactory::make_instance();
+				$endpoint = $inst->get( 'btcpay_callback_endpoint' );
+
+				if ( ! isset( $wp_query->query_vars[ $endpoint ] ) ) {
+					return;
+				}
+
+				$popup = filter_input( INPUT_GET, 'popup', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
+				if ( '1' !== $popup ) {
+					return;
+				}
+
+				$option_key   = $inst->option_key();
+				$settings_url = admin_url( '/admin.php?page=' . $inst->get( 'menu_slug' ) . '-settings' );
+				$form_data    = get_option( $option_key, array() );
+				$btcpay_host  = is_array( $form_data ) ? ( $form_data['btcpay_host'] ?? '' ) : '';
+
+				$btcpay_api_key = filter_input( INPUT_POST, 'apiKey', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
+				if ( empty( $btcpay_api_key ) ) {
+					wp_safe_redirect( $settings_url );
+					exit();
+				}
+
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- BTCPay posts back without a WP nonce.
+				$btcpay_perms = isset( $_POST['permissions'] ) && is_array( $_POST['permissions'] )
+					? array_map( 'sanitize_text_field', wp_unslash( $_POST['permissions'] ) ) // phpcs:ignore WordPress.Security.NonceVerification.Missing
+					: array();
+
+				if ( empty( $btcpay_perms ) ) {
+					wp_safe_redirect( $settings_url );
+					exit();
+				}
+
+				$required = BTCPayAuthorizer::REQUIRED_PERMISSIONS;
+				$optional = BTCPayAuthorizer::OPTIONAL_PERMISSIONS;
+
+				$base_perms = array_reduce(
+					$btcpay_perms,
+					static function ( array $carry, string $p ) {
+						return array_merge( $carry, array( explode( ':', $p )[0] ) );
+					},
+					array()
+				);
+				$base_perms   = array_diff( $base_perms, $optional );
+				$has_required = empty(
+					array_merge(
+						array_diff( $required, $base_perms ),
+						array_diff( $base_perms, $required )
+					)
+				);
+
+				$has_single_store = true;
+				$store_id         = null;
+				foreach ( $btcpay_perms as $perm ) {
+					$parts = explode( ':', $perm );
+					if ( 2 !== count( $parts ) ) {
+						wp_safe_redirect( $settings_url );
+						exit();
+					}
+					$received = $parts[1] ?? null;
+					if ( null === $received ) {
+						$has_single_store = false;
+					}
+					if ( $store_id === $received ) {
+						continue;
+					}
+					if ( null === $store_id ) {
+						$store_id = $received;
+						continue;
+					}
+					$has_single_store = false;
+				}
+
+				$clean_api_key      = sanitize_text_field( $btcpay_api_key );
+				$store_id_from_perm = '';
+
+				if ( $has_single_store && $has_required ) {
+					$store_id_from_perm = explode( ':', $btcpay_perms[0] )[1] ?? '';
+
+					if ( empty( $store_id_from_perm ) && ! empty( $btcpay_host ) ) {
+						$response = wp_remote_get(
+							rtrim( $btcpay_host, '/' ) . '/api/v1/stores',
+							array(
+								'headers' => array(
+									'Authorization' => 'token ' . $clean_api_key,
+									'Content-Type'  => 'application/json',
+								),
+								'timeout' => 20,
+							)
+						);
+						if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) < 300 ) {
+							$stores = json_decode( wp_remote_retrieve_body( $response ), true );
+							if ( is_array( $stores ) && ! empty( $stores[0]['id'] ) ) {
+								$store_id_from_perm = $stores[0]['id'];
+							}
+						}
+					}
+
+					BTCPayAuthorizer::update_settings(
+						$option_key,
+						array(
+							'btcpay_api_key'   => $clean_api_key,
+							'btcpay_store_id'  => $store_id_from_perm,
+							'payment_provider' => 'btcpay',
+						)
+					);
+				}
+
+				$js_data     = wp_json_encode( array(
+					'type'    => 'coinsnapbbf_btcpay_auth',
+					'apiKey'  => $clean_api_key,
+					'storeId' => $store_id_from_perm,
+				) );
+				$js_origin   = wp_json_encode( home_url() );
+				$js_fallback = wp_json_encode( $settings_url );
+
+				header( 'Content-Type: text/html; charset=utf-8' );
+				echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Authorizing...</title>';
+				echo '<script>(function(){';
+				echo 'var d=' . $js_data . ';'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+				echo 'if(window.opener&&!window.opener.closed){';
+				echo 'window.opener.postMessage(d,' . $js_origin . ');'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+				echo 'window.close();';
+				echo '}else{window.location.href=' . $js_fallback . ';}'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+				echo '})();</script></head><body></body></html>';
+				exit();
+			},
+			5
+		);
+
 		if ( is_admin() ) {
 			add_action( 'admin_menu', array( AdminMenu::class, 'register' ) );
 			add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_scripts' ) );
@@ -111,6 +247,59 @@ class CoinsnapBBF_Plugin {
 		wp_enqueue_style( 'coinsnap-core-admin' );
 		wp_enqueue_script( 'coinsnap-core-admin' );
 
+		// Override vendor's .csc-btn-generate to support popup mode on HTTP.
+		$popup_inline_js = <<<'JSCODE'
+(function($) {
+    $(document).ready(function() {
+        $('.csc-btn-generate').off('click').on('click', function(e) {
+            e.preventDefault();
+            var $wrapper = $(this).closest('.csc-generate-key-wrapper, .csc-field-row, .bif-generate-key-wrapper');
+            var host = $wrapper.find('input[type="url"]').val() || $(this).siblings('input[type="url"]').val();
+            if (!host || host.indexOf('http') === -1) {
+                alert('Please enter a valid URL including https:// for your BTCPay Server.');
+                return;
+            }
+            try { new URL(host); } catch(err) {
+                alert('Please enter a valid URL including https:// for your BTCPay Server.');
+                return;
+            }
+            if (typeof CoinsnapCoreAdmin === 'undefined' || !CoinsnapCoreAdmin.ajax_url) return;
+            $.post(CoinsnapCoreAdmin.ajax_url, {
+                action: CoinsnapCoreAdmin.btcpay_action || 'coinsnapbbf_btcpay_apiurl_handler',
+                host: host,
+                apiNonce: CoinsnapCoreAdmin.nonce || ''
+            }, function(response) {
+                if (response.data && response.data.url) {
+                    if (response.data.popup) {
+                        var popup = window.open(response.data.url, 'btcpay_bbf_auth', 'width=760,height=640,scrollbars=yes,resizable=yes');
+                        var handler = function(event) {
+                            if (event.origin !== window.location.origin) return;
+                            if (!event.data || event.data.type !== 'coinsnapbbf_btcpay_auth') return;
+                            window.removeEventListener('message', handler);
+                            var $apiKey = $('input[name$="[btcpay_api_key]"]');
+                            var $storeId = $('input[name$="[btcpay_store_id]"]');
+                            if (event.data.apiKey && $apiKey.length) {
+                                $apiKey.val(event.data.apiKey).css({'border-color': '#00a32a', 'box-shadow': '0 0 0 1px #00a32a'});
+                            }
+                            if (event.data.storeId && $storeId.length) {
+                                $storeId.val(event.data.storeId).css({'border-color': '#00a32a', 'box-shadow': '0 0 0 1px #00a32a'});
+                            }
+                            if (popup && !popup.closed) { popup.close(); }
+                        };
+                        window.addEventListener('message', handler);
+                    } else {
+                        window.location = response.data.url;
+                    }
+                }
+            }).fail(function() {
+                alert('Error processing your request. Please verify your BTCPay Server URL.');
+            });
+        });
+    });
+})(jQuery);
+JSCODE;
+		wp_add_inline_script( 'coinsnap-core-admin', $popup_inline_js, 'after' );
+
 		wp_enqueue_style(
 			'coinsnapbbf-admin',
 			COINSNAPBBF_PLUGIN_URL . 'assets/css/admin-style.css',
@@ -138,12 +327,66 @@ class CoinsnapBBF_Plugin {
 	}
 
 	/**
-	 * AJAX: return BTCPay authorization URL.
+	 * AJAX: return BTCPay authorization URL (popup-aware).
 	 *
 	 * @return void
 	 */
 	public function handle_btcpay_url(): void {
-		CoreAjaxHandlers::handle_btcpay_url( ProviderFactory::make_instance() );
+		$nonce = filter_input( INPUT_POST, 'apiNonce', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
+		if ( ! wp_verify_nonce( $nonce, 'coinsnap-ajax-nonce' ) ) {
+			wp_die( 'Unauthorized!', '', array( 'response' => 401 ) );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( 'Insufficient permissions.' );
+		}
+
+		$host = filter_var(
+			filter_input( INPUT_POST, 'host', FILTER_SANITIZE_FULL_SPECIAL_CHARS ),
+			FILTER_VALIDATE_URL
+		);
+		if ( false === $host || ( substr( $host, 0, 7 ) !== 'http://' && substr( $host, 0, 8 ) !== 'https://' ) ) {
+			wp_send_json_error( 'Error validating BTCPay Server URL.' );
+		}
+
+		$inst       = ProviderFactory::make_instance();
+		$endpoint   = $inst->get( 'btcpay_callback_endpoint' );
+		$settings   = SettingsPage::get_settings_for( $inst );
+		$popup_mode = false;
+
+		if ( ! empty( $settings['ngrok_url'] ) ) {
+			$redirect_url = rtrim( $settings['ngrok_url'], '/' ) . '/?' . $endpoint;
+		} elseif ( is_ssl() ) {
+			$redirect_url = home_url( '/?' . $endpoint );
+		} else {
+			$redirect_url = home_url( '/?' . $endpoint . '&popup=1' );
+			$popup_mode   = true;
+		}
+
+		$permissions = array_merge(
+			BTCPayAuthorizer::REQUIRED_PERMISSIONS,
+			BTCPayAuthorizer::OPTIONAL_PERMISSIONS
+		);
+
+		try {
+			$url = BTCPayAuthorizer::get_authorize_url(
+				$host,
+				$permissions,
+				$inst->get( 'btcpay_app_name', 'CoinsnapBitcoinBookingForm' ),
+				true,
+				true,
+				$redirect_url,
+				null
+			);
+
+			BTCPayAuthorizer::update_settings(
+				$inst->option_key(),
+				array( 'btcpay_host' => $host )
+			);
+
+			wp_send_json_success( array( 'url' => $url, 'popup' => $popup_mode ) );
+		} catch ( \Throwable $e ) {
+			wp_send_json_error( 'Error processing request.' );
+		}
 	}
 
 	/**
