@@ -5,7 +5,7 @@
 * Contributors: coinsnap
 * Tags: bitcoin, lightning, booking, btcpay, coinsnap, payment gateway, accept bitcoin, bitcoin plugin, bitcoin payment processor, cryptocurrency
 * Requires at least: 6.2
-* Tested up to: 6.9
+* Tested up to: 7.0
 * Requires PHP: 7.4
 * Stable tag: 1.0.0
 * License: GPL2
@@ -143,4 +143,5 @@ Plugin's page on Coinsnap website: [https://coinsnap.io/modules/bitcoin-booking/
 * Modern card-based settings page with connection status badge.
 * BTCPay Server one-click API Key generation wizard.
 * Bitcoin Discount feature (percentage or fixed amount).
+* Light and Dark theme support for embedded forms.
 * Debug Tools: re-register webhook button, disable webhook verification toggle, ngrok URL field for local development.
