@@ -314,7 +314,9 @@ JSCODE;
 	 * @return void
 	 */
 	public function maybe_show_setup_notice(): void {
-		SettingsPage::maybe_show_setup_notice( ProviderFactory::make_instance() );
+              if ( method_exists( 'SettingsPage', 'maybe_show_setup_notice' ) ) {
+                     SettingsPage::maybe_show_setup_notice( ProviderFactory::make_instance() );
+              }
 	}
 
 	/**

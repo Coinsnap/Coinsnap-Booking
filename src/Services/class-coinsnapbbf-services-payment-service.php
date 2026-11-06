@@ -31,6 +31,21 @@ if ( ! defined( 'ABSPATH' ) ) {
 class CoinsnapBBF_Services_Payment_Service {
 
 	/**
+	 * Collect version information for invoice metadata
+	 *
+	 * @return array Array with wpVersion, plugin version, and plugin title
+	 */
+	private static function get_version_info(): array {
+		$version_info = [
+			'wpVersion'  => get_bloginfo('version'),
+			'version'    => defined( 'COINSNAPBBF_VERSION' ) ? COINSNAPBBF_VERSION : 'unknown',
+			'title'      => 'Coinsnap Bitcoin Booking Form',
+		];
+
+		return $version_info;
+	}
+
+	/**
 	 * Create a Bitcoin invoice from a checkout form submission.
 	 *
 	 * @param int   $form_id   CPT post ID.
@@ -143,12 +158,15 @@ class CoinsnapBBF_Services_Payment_Service {
 
 		// ── 5. Build metadata ─────────────────────────────────────────────────── //
 
-		$metadata = array(
-			'form_id'    => $form_id,
-			'form_title' => get_the_title( $form_id ),
-			'name'       => $name,
-			'email'      => $email,
-			'notes'      => $notes,
+		$metadata = array_merge(
+			[
+				'form_id'    => $form_id,
+				'form_title' => get_the_title( $form_id ),
+				'name'       => $name,
+				'email'      => $email,
+				'notes'      => $notes,
+			],
+			self::get_version_info()
 		);
 
 		// ── 6. Dispatch to the active payment gateway ─────────────────────────── //
