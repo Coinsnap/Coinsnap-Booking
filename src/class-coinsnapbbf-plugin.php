@@ -20,7 +20,6 @@ use CoinsnapBBF\Util\CoinsnapBBF_Util_Upgrade;
 use CoinsnapCore\Admin\AjaxHandlers as CoreAjaxHandlers;
 use CoinsnapCore\Admin\SettingsPage;
 use CoinsnapCore\Auth\BTCPayAuthorizer;
-use CoinsnapCore\Util\ProviderFactory as CoreProviderFactory;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -190,7 +189,36 @@ class CoinsnapBBF_Plugin {
 	}
 
 	/**
-	 * AJAX: delete this site's webhook at the payment server and register a new one (new secret).
+	 * Whether the running core has the webhook Registrar (1.3.0 and later). With an older copy running
+	 * (another plugin froze the choice), payments still work with the webhook saved earlier, but this
+	 * plugin registers no webhook.
+	 *
+	 * @return bool
+	 */
+	private static function registrar_ok(): bool {
+		return \coinsnapbbf_core_ok()
+			&& method_exists( '\\CoinsnapCore\\Webhook\\Registrar', 'ensure' )
+			&& method_exists( '\\CoinsnapCore\\Webhook\\Registrar', 'is_connected' );
+	}
+
+	/**
+	 * Why a Registrar::ensure() call failed, for the admin: "HTTP <status>: <reason>" (the reason is the
+	 * provider's message, at most 200 characters, never a key, secret or the store id), or the reason alone.
+	 *
+	 * @param array $result Result of Registrar::ensure().
+	 * @return string
+	 */
+	public static function refusal_text( array $result ): string {
+		$reason = (string) ( $result['reason'] ?? '' );
+		$status = (int) ( $result['status'] ?? 0 );
+		return $status > 0 ? 'HTTP ' . $status . ': ' . $reason : $reason;
+	}
+
+	/**
+	 * AJAX "Re-register Webhook": delete this plugin's webhook at the payment server and create a new one
+	 * with a new secret (core Registrar::ensure( force )). Nonce and manage_options are checked first.
+	 * The Registrar deletes before it creates, never touches another plugin's webhook, and writes nothing
+	 * when the webhook list can't be read.
 	 *
 	 * @return void
 	 */
@@ -201,224 +229,78 @@ class CoinsnapBBF_Plugin {
 		}
 
 		$failed = __( 'Webhook registration failed. Check the connection settings.', 'coinsnap-bitcoin-booking-form' );
-		if ( ! \coinsnapbbf_core_ok() ) {
+		if ( ! self::registrar_ok() ) {
 			wp_send_json_error( $failed );
 		}
 
-		$inst          = ProviderFactory::make_instance();
-		$settings      = SettingsPage::get_settings_for( $inst );
-		$provider_name = 'btcpay' === ( $settings['payment_provider'] ?? 'coinsnap' ) ? 'btcpay' : 'coinsnap';
-
-		$previous = self::stored_webhooks( $inst );
-		$result   = null;
-		$reason   = '';
-		try {
-			// Forget the stored webhook. With an empty id check_webhook() deletes the webhook registered
-			// for this site at the payment server, so the old one is gone before the new one is created
-			// (guide 6.15: never leave a second webhook of our own behind).
-			$stored                   = $previous;
-			$stored[ $provider_name ] = array( 'id' => '', 'secret' => '', 'url' => '' );
-			update_option( $inst->webhook_key(), $stored, false );
-
-			$provider = CoreProviderFactory::create( $inst );
-			// With the id blanked, true can only mean the server could not be asked (network, 5xx, 401,
-			// 429): nothing was deleted, so registering now could leave a second webhook. Stop.
-			if ( $provider->check_webhook() ) {
-				$reason = __( 'the payment server could not be asked for the existing webhook', 'coinsnap-bitcoin-booking-form' );
-			} else {
-				$result = $provider->register_webhook();
-			}
-		} catch ( \Throwable $e ) {
-			$reason = 'exception during registration';
-		}
-		if ( '' !== $reason ) {
-			// Nothing was registered: keep the previous record, so a webhook that is still there keeps working.
-			update_option( $inst->webhook_key(), $previous, false );
-			self::log_refusal( $reason );
-			wp_send_json_error( $failed . ' (' . $reason . ')' );
-		}
-
-		if ( self::save_webhook( $inst, $provider_name, $result ) ) {
+		$inst   = ProviderFactory::make_instance();
+		$result = \CoinsnapCore\Webhook\Registrar::ensure( $inst, true );
+		if ( ! empty( $result['ok'] ) ) {
+			$settings = SettingsPage::get_settings_for( $inst );
+			$provider = 'btcpay' === ( $settings['payment_provider'] ?? 'coinsnap' ) ? 'btcpay' : 'coinsnap';
+			$stored   = get_option( $inst->webhook_key(), array() );
 			wp_send_json_success( array(
 				'message' => 'Webhook registered successfully',
-				'url'     => (string) ( $result['result']['url'] ?? '' ),
-				'id'      => (string) $result['result']['id'],
+				'url'     => (string) ( $stored[ $provider ]['url'] ?? '' ),
+				'id'      => (string) ( $stored[ $provider ]['id'] ?? '' ),
 			) );
 		}
-		// Not registered: keep the previous record, so a webhook that is still there keeps working.
-		update_option( $inst->webhook_key(), $previous, false );
-		self::log_refusal( self::refusal_text( $result ) );
 		wp_send_json_error( $failed . ' (' . self::refusal_text( $result ) . ')' );
 	}
 
 	/**
-	 * Auto-register webhook when plugin settings are saved.
-	 * Fires only via update_option hook — not on every page load (options.php checked the
-	 * capability and the settings group's nonce before saving).
+	 * Settings saved (options.php checked the capability and the settings group's nonce): make sure the
+	 * webhook of the chosen provider exists (core Registrar::ensure(), not forced). A refusal is shown on
+	 * the settings page; the core logs it (status and the provider's message, no secrets).
 	 *
 	 * @param mixed $old_value Previous option value.
 	 * @param mixed $new_value New option value.
 	 * @return void
 	 */
 	public function maybe_register_webhook_on_save( $old_value, $new_value ): void {
-		if ( ! is_array( $new_value ) || ! \coinsnapbbf_core_ok() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! is_array( $new_value ) || ! self::registrar_ok() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-
-		$this->register_webhook_if_missing( $new_value );
+		$this->ensure_and_report();
 	}
 
 	/**
-	 * Settings page load: if the active provider has credentials but no webhook is stored (for
-	 * example right after BTCPay "Generate API key", which saves the key in a front-end request),
-	 * register it. At most once every 10 minutes, so page views never churn webhooks (6.15).
-	 * Refusals are shown on the page (settings_errors) and logged.
+	 * Settings page load: when no usable webhook is saved for the chosen provider (for example the BTCPay
+	 * "Connect" wizard could not create one), try once more. The core's back-off keeps this to one try
+	 * every 5 minutes after a refusal, and a connected webhook causes no API call at all, so page views
+	 * never create a second webhook. A refusal is shown on the page.
 	 *
 	 * @return void
 	 */
 	public function ensure_webhook_on_settings_page(): void {
-		if ( ! \coinsnapbbf_core_ok() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! self::registrar_ok() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		$inst     = ProviderFactory::make_instance();
-		$settings = SettingsPage::get_settings_for( $inst );
-		$provider = 'btcpay' === ( $settings['payment_provider'] ?? 'coinsnap' ) ? 'btcpay' : 'coinsnap';
-		$stored   = self::stored_webhooks( $inst );
-		if ( ! empty( $stored[ $provider ]['id'] ) && ! empty( $stored[ $provider ]['secret'] ) ) {
+		if ( \CoinsnapCore\Webhook\Registrar::is_connected( ProviderFactory::make_instance() ) ) {
 			return;
 		}
-		$throttle = 'coinsnapbbf_webhook_try_' . $provider;
-		if ( false !== get_transient( $throttle ) ) {
-			return;
-		}
-		set_transient( $throttle, 1, 10 * MINUTE_IN_SECONDS );
-		$this->register_webhook_if_missing( $settings );
+		$this->ensure_and_report();
 	}
 
 	/**
-	 * Register the webhook of the provider in $settings when the server has none of ours; report a
-	 * refusal to the admin (settings errors of coinsnapbbf_settings) and in the plugin log.
+	 * Registrar::ensure() and a settings error when it failed ("not configured" is not an error here:
+	 * there is nothing to register until the keys are saved).
 	 *
-	 * @param array $settings Plugin settings (as saved).
 	 * @return void
 	 */
-	private function register_webhook_if_missing( array $settings ): void {
-		$provider_name = 'btcpay' === ( $settings['payment_provider'] ?? 'coinsnap' ) ? 'btcpay' : 'coinsnap';
-
-		// Check required credentials based on provider.
-		if ( 'btcpay' === $provider_name ) {
-			$has_creds = ! empty( $settings['btcpay_api_key'] )
-				&& ! empty( $settings['btcpay_store_id'] )
-				&& ! empty( $settings['btcpay_host'] );
-		} else {
-			$has_creds = ! empty( $settings['coinsnap_api_key'] )
-				&& ! empty( $settings['coinsnap_store_id'] );
-		}
-
-		if ( ! $has_creds ) {
+	private function ensure_and_report(): void {
+		$result = \CoinsnapCore\Webhook\Registrar::ensure( ProviderFactory::make_instance() );
+		if ( ! empty( $result['ok'] ) || \CoinsnapCore\Webhook\Registrar::NOT_CONFIGURED === ( $result['reason'] ?? '' ) ) {
 			return;
 		}
-
-		try {
-			$inst     = ProviderFactory::make_instance();
-			$provider = CoreProviderFactory::create( $inst );
-
-			// Webhook already valid, or the server could not be asked: keep it (core, guide 6.15).
-			if ( $provider->check_webhook() ) {
-				return;
-			}
-
-			// No valid webhook — register a new one.
-			// check_webhook() already cleaned up stale ones from the server.
-			$result = $provider->register_webhook();
-			if ( ! self::save_webhook( $inst, $provider_name, $result ) ) {
-				$reason = self::refusal_text( $result );
-				self::log_refusal( $reason );
-				add_settings_error(
-					CoinsnapBBF_Constants::OPTION_KEY,
-					'coinsnapbbf_webhook',
-					sprintf(
-						/* translators: %s: the payment server's reason, e.g. "HTTP 400: Webhook URL must be a valid HTTPS URL." */
-						__( 'The payment server did not accept the webhook (%s). Payments are noticed only while the visitor keeps the payment window open.', 'coinsnap-bitcoin-booking-form' ),
-						$reason
-					)
-				);
-			}
-		} catch ( \Throwable $e ) {
-			self::log_refusal( 'exception during registration' );
-			add_settings_error( CoinsnapBBF_Constants::OPTION_KEY, 'coinsnapbbf_webhook', __( 'The webhook could not be registered. Use "Re-register Webhook" to try again.', 'coinsnap-bitcoin-booking-form' ) );
-		}
-	}
-
-	/**
-	 * Write a refused webhook registration to the plugin log (the reason only: status and the API's
-	 * message, never a key, secret or store id).
-	 *
-	 * @param string $reason Reason from refusal_text().
-	 * @return void
-	 */
-	private static function log_refusal( string $reason ): void {
-		try {
-			$inst     = ProviderFactory::make_instance();
-			$settings = SettingsPage::get_settings_for( $inst );
-			$logger   = new \CoinsnapCore\Util\Logger( (string) $inst->get( 'log_dir_name' ), (string) $inst->get( 'log_file_name' ), (string) ( $settings['log_level'] ?? 'error' ) );
-			$logger->error( 'webhook registration refused: ' . $reason );
-		} catch ( \Throwable $e ) {
-			// Logging must never break the admin page; the reason is still shown to the admin.
-			unset( $e );
-		}
-	}
-
-	/**
-	 * The stored webhooks, per provider.
-	 *
-	 * @param \CoinsnapCore\PluginInstance $inst Plugin config.
-	 * @return array
-	 */
-	private static function stored_webhooks( $inst ): array {
-		$stored = get_option( $inst->webhook_key(), array() );
-		return is_array( $stored ) ? $stored : array();
-	}
-
-	/**
-	 * Store a newly registered webhook and its secret (the other provider's entry is kept).
-	 *
-	 * @param \CoinsnapCore\PluginInstance $inst          Plugin config.
-	 * @param string                        $provider_name 'coinsnap' or 'btcpay'.
-	 * @param mixed                         $result        Result of register_webhook().
-	 * @return bool True if it was registered.
-	 */
-	private static function save_webhook( $inst, string $provider_name, $result ): bool {
-		if ( ! is_array( $result ) || isset( $result['error'] ) || empty( $result['result']['id'] ) || empty( $result['result']['secret'] ) ) {
-			return false;
-		}
-		$stored                   = self::stored_webhooks( $inst );
-		$stored[ $provider_name ] = array(
-			'id'     => (string) $result['result']['id'],
-			'secret' => (string) $result['result']['secret'],
-			'url'    => (string) ( $result['result']['url'] ?? '' ),
+		add_settings_error(
+			CoinsnapBBF_Constants::OPTION_KEY,
+			'coinsnapbbf_webhook',
+			sprintf(
+				/* translators: %s: the payment server's reason, e.g. "HTTP 400: Webhook URL must be a valid HTTPS URL." */
+				__( 'The payment server did not accept the webhook (%s). Payments are noticed only while the visitor keeps the payment window open.', 'coinsnap-bitcoin-booking-form' ),
+				self::refusal_text( $result )
+			)
 		);
-		// Not autoloaded: the secret is only needed when a webhook arrives.
-		update_option( $inst->webhook_key(), $stored, false );
-		return true;
-	}
-
-	/**
-	 * Why the payment server refused the webhook: "HTTP 400: <its message>" (plain text, at most 200
-	 * characters), or a fixed text when it could not be reached. Never a key, secret or store id.
-	 *
-	 * @param mixed $result Result of register_webhook().
-	 * @return string
-	 */
-	public static function refusal_text( $result ): string {
-		$code = is_array( $result ) ? (int) ( $result['code'] ?? 0 ) : 0;
-		if ( 0 === $code ) {
-			return __( 'the payment server could not be reached', 'coinsnap-bitcoin-booking-form' );
-		}
-		$body   = $result['result'] ?? null;
-		$reason = is_array( $body ) ? ( $body['message'] ?? ( $body['errors'][0]['message'] ?? ( $body[0]['message'] ?? '' ) ) ) : '';
-		$reason = is_string( $reason ) ? trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( $reason ) ) ) : '';
-		$reason = mb_substr( $reason, 0, 200 );
-		return 'HTTP ' . $code . ( '' !== $reason ? ': ' . $reason : '' );
 	}
 }

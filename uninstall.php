@@ -25,6 +25,27 @@ function coinsnapbbf_uninstall_site(): void {
 
 	$payments = $wpdb->prefix . 'coinsnapbbf_payments';
 
+	// Core 1.3.0+: every amount record of this plugin, its index and scan cursor. Uses the payment table,
+	// so it runs before the table is dropped. Uninstall may run on an older core copy (another plugin's),
+	// so the method is checked first; the deletion below covers older copies.
+	if ( class_exists( '\\CoinsnapCore\\PluginInstance' ) && method_exists( '\\CoinsnapCore\\Webhook\\InvoiceCheck', 'delete_all' ) ) {
+		\CoinsnapCore\Webhook\InvoiceCheck::delete_all(
+			new \CoinsnapCore\PluginInstance(
+				array(
+					'option_key'   => 'coinsnapbbf_settings',
+					'webhook_key'  => 'coinsnapbbf_webhook',
+					'table_suffix' => 'coinsnapbbf_payments',
+					'menu_slug'    => 'coinsnapbbf-bookings',
+				)
+			)
+		);
+	}
+	delete_option( 'coinsnap_core_inv_index_' . md5( 'coinsnapbbf_settings' ) );
+	delete_option( 'coinsnap_core_inv_legacy_' . md5( 'coinsnapbbf_settings' ) );
+	foreach ( array( '_webhook_backoff', '_webhook_error', '_inv_purged' ) as $suffix ) {
+		delete_transient( 'coinsnapbbf-bookings' . $suffix );
+	}
+
 	// The core's amount records of this plugin's invoices: options named 'coinsnap_core_inv_' . md5( option key . '|' . invoice id )
 	// (coinsnap-core InvoiceCheck::record()). Only this plugin's option key is used, so other Coinsnap plugins keep theirs.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall.
@@ -77,6 +98,12 @@ function coinsnapbbf_uninstall_site(): void {
 	foreach ( $options as $option ) {
 		delete_option( $option );
 	}
+}
+
+// The bundled core, for InvoiceCheck::delete_all(): WordPress does not load the plugin's main file when it
+// runs uninstall.php. If another plugin's copy is already running, that copy is used.
+if ( ! function_exists( 'coinsnap_core_active' ) && is_file( __DIR__ . '/vendor/coinsnap/coinsnap-core/coinsnap-core.php' ) ) {
+	require_once __DIR__ . '/vendor/coinsnap/coinsnap-core/coinsnap-core.php';
 }
 
 // On a multisite network the plugin's tables and options exist per site: clean every site, a page of

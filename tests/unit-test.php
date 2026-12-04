@@ -419,10 +419,10 @@ $GLOBALS['t_meta'][13]['_coinsnapbbf_products'][0]['description'] = 'Monday 10:0
 $GLOBALS['t_meta'][13]['_coinsnapbbf_products'][1]['description'] = 'Tuesday 10:00';
 t_create_route( 'TUE' );
 t_create( array( 'form_id' => 13, 'bbf_name' => 'Tia', 'bbf_email' => 'tia@example.test', 'bbf_product_ids' => array( 1 ) ) );
-t_ok( 'ticking Tuesday (50 EUR) records Tuesday, not Monday (same price)', array( 'Tuesday 10:00' ) === array_column( json_decode( (string) $db->t_booking( 'TUE' )['products'], true ), 'description' ) );
+t_ok( 'ticking Tuesday (50 EUR) records Tuesday, not Monday (same price)', array( 'Tuesday 10:00' ) === array_column( (array) json_decode( (string) ( $db->t_booking( 'TUE' )['products'] ?? '' ), true ), 'description' ) );
 t_create_route( 'BOTH' );
 t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( '0', '1' ) ) );
-t_ok( 'ticking both records Monday and Tuesday, amount 90 EUR (100 - 10 %)', array( 'Monday 10:00', 'Tuesday 10:00' ) === array_column( json_decode( (string) $db->t_booking( 'BOTH' )['products'], true ), 'description' ) && array( 'amount' => '90.00', 'currency' => 'EUR' ) === $rec( 'BOTH' ) );
+t_ok( 'ticking both records Monday and Tuesday, amount 90 EUR (100 - 10 %)', array( 'Monday 10:00', 'Tuesday 10:00' ) === array_column( (array) json_decode( (string) ( $db->t_booking( 'BOTH' )['products'] ?? '' ), true ), 'description' ) && array( 'amount' => '90.00', 'currency' => 'EUR' ) === $rec( 'BOTH' ) );
 $GLOBALS['t_http_log'] = array();
 t_ok( 'the same index twice is refused', 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( 1, 1 ) ) )->status );
 t_ok( 'an unknown or non-integer index is refused', 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( 7 ) ) )->status && 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( '1.0' ) ) )->status );
@@ -606,103 +606,111 @@ t_ok( 'a key with server rights is refused by the core check', '' === \CoinsnapC
 // =====================================================================================
 // Webhook registration from the admin.
 // =====================================================================================
-echo "== webhook registration\n";
-$GLOBALS['t_http_log'] = array();
-$GLOBALS['t_opts']['coinsnapbbf_webhook'] = array(
-	'coinsnap' => array( 'id' => 'WH1', 'secret' => 'whsecret', 'url' => 'https://site.test/wp-json/coinsnapbbf/v1/webhook/coinsnap' ),
-	'btcpay'   => array( 'id' => 'BW', 'secret' => 'btcsecret', 'url' => '' ),
-);
-t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( array( 'id' => 'WH1', 'url' => 'https://site.test/wp-json/coinsnapbbf/v1/webhook/coinsnap' ) ) ) );
-t_route( 'DELETE https://coinsnap.test/api/v1/stores/STORE/webhooks/WH1', t_resp( 204, '' ) );
-t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( 'id' => 'WH2', 'secret' => 'newsecret', 'url' => 'https://site.test/wp-json/coinsnapbbf/v1/webhook/coinsnap' ) ) );
-$GLOBALS['t_caps'] = array( 'edit_posts' );
-$_POST             = array( 'apiNonce' => 'nonce-coinsnap-ajax-nonce' );
-try {
-	$plugin->handle_reregister_webhook();
-	$out = null;
-} catch ( T_Exit $e ) {
-	$out = $e;
-}
-t_ok( 'Re-register Webhook without manage_options: refused before any API call', $out && false === $out->payload['success'] && array() === $GLOBALS['t_http_log'] );
-$GLOBALS['t_caps'] = array( 'manage_options' );
-try {
-	$plugin->handle_reregister_webhook();
-	$out = null;
-} catch ( T_Exit $e ) {
-	$out = $e;
-}
-$lines = array_column( $GLOBALS['t_http_log'], 'line' );
-$del   = array_search( 'DELETE https://coinsnap.test/api/v1/stores/STORE/webhooks/WH1', $lines, true );
-$post  = array_search( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', $lines, true );
-t_ok( 'Re-register: the old webhook is deleted before the new one is created', $out && true === $out->payload['success'] && false !== $del && false !== $post && $del < $post );
-t_ok( 'the new secret is stored, the BTCPay entry kept', 'newsecret' === get_option( 'coinsnapbbf_webhook' )['coinsnap']['secret'] && 'btcsecret' === get_option( 'coinsnapbbf_webhook' )['btcpay']['secret'] );
-t_ok( 'the secret is not in the AJAX reply', false === strpos( json_encode( $out->payload ), 'newsecret' ) );
-t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 400, array( 'message' => 'Webhook URL must be a valid HTTPS URL.' ) ) );
-t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 400, array( 'message' => 'No webhooks found.' ) ) );
-try {
-	$plugin->handle_reregister_webhook();
-	$out = null;
-} catch ( T_Exit $e ) {
-	$out = $e;
-}
-t_ok( "a refusal shows the API's status and message to the admin", $out && false !== strpos( (string) $out->payload['data'], 'HTTP 400: Webhook URL must be a valid HTTPS URL.' ) );
-$GLOBALS['t_settings_errors'] = array();
-$GLOBALS['t_opts']['coinsnapbbf_webhook'] = array();
-$plugin->maybe_register_webhook_on_save( array(), $GLOBALS['t_opts']['coinsnapbbf_settings'] );
-t_ok( 'saving settings on a store without webhooks tries to register and reports the refusal', 1 === count( $GLOBALS['t_settings_errors'] ) && false !== strpos( $GLOBALS['t_settings_errors'][0][2], 'HTTP 400' ) );
-$t_log = function () {
+echo "== webhook registration (core Registrar::ensure())\n";
+$WH_URL = 'https://site.test/wp-json/coinsnapbbf/v1/webhook/coinsnap';
+$t_log  = function () {
 	$out = '';
 	foreach ( glob( BBF_TEST_UPLOADS . '/coinsnapbbf-logs/*' ) as $f ) {
 		$out .= (string) file_get_contents( $f );
 	}
 	return $out;
 };
-t_ok( '...and logs it (status and message only: no key, secret or store id)', false !== strpos( $t_log(), 'webhook registration refused: HTTP 400: Webhook URL must be a valid HTTPS URL.' ) && ! preg_match( '/APIKEY|whsecret|newsecret|STORE/', $t_log() ) );
+$t_ajax = function ( $method ) use ( $plugin ) {
+	try {
+		$plugin->$method();
+		return null;
+	} catch ( T_Exit $e ) {
+		return $e;
+	}
+};
 
-// The settings page shows refusals (WordPress does not print settings errors on a top-level page),
-// and registers a missing webhook itself, e.g. after BTCPay "Generate API key" saved a key.
-$GLOBALS['t_settings_errors'] = array();
-t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 403, array( 'message' => 'This store has reached its webhook limit. Please contact support to raise it.' ) ) );
+// The record main saved (no store_id), its webhook still listed under the plugin's URL: kept as it is.
+$GLOBALS['t_opts']['coinsnapbbf_webhook'] = array(
+	'coinsnap' => array( 'id' => 'WH1', 'secret' => 'whsecret', 'url' => $WH_URL ),
+	'btcpay'   => array( 'id' => 'BW', 'secret' => 'btcsecret', 'url' => '' ),
+);
+t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( array( 'id' => 'WH1', 'url' => $WH_URL ) ) ) );
+t_route( 'DELETE https://coinsnap.test/api/v1/stores/STORE/webhooks/WH1', t_resp( 204, '' ) );
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( 'id' => 'WH2', 'url' => $WH_URL ) ) );
 $GLOBALS['t_http_log'] = array();
+$GLOBALS['t_caps']     = array( 'manage_options' );
+$plugin->maybe_register_webhook_on_save( array(), $GLOBALS['t_opts']['coinsnapbbf_settings'] );
+$wh = get_option( 'coinsnapbbf_webhook' );
+t_ok( 'settings save with the record saved by main: no DELETE, no POST; secret kept, record tied to the store', array() === t_requests( 'DELETE ' ) && array() === t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) && 'whsecret' === $wh['coinsnap']['secret'] && 'STORE' === $wh['coinsnap']['store_id'] && 'btcsecret' === $wh['btcpay']['secret'] );
+
+// Re-register: capability first, then the core deletes ours and creates one with a new secret.
+$GLOBALS['t_caps']     = array( 'edit_posts' );
+$_POST                 = array( 'apiNonce' => 'nonce-coinsnap-ajax-nonce' );
+$GLOBALS['t_http_log'] = array();
+$out                   = $t_ajax( 'handle_reregister_webhook' );
+t_ok( 'Re-register Webhook without manage_options: refused before any API call', $out && false === $out->payload['success'] && array() === $GLOBALS['t_http_log'] );
+$GLOBALS['t_caps'] = array( 'manage_options' );
+$out               = $t_ajax( 'handle_reregister_webhook' );
+$lines             = array_column( $GLOBALS['t_http_log'], 'line' );
+$del               = array_search( 'DELETE https://coinsnap.test/api/v1/stores/STORE/webhooks/WH1', $lines, true );
+$post              = array_search( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', $lines, true );
+$wh                = get_option( 'coinsnapbbf_webhook' );
+t_ok( 'Re-register: the old webhook is deleted before the new one is created', $out && true === $out->payload['success'] && false !== $del && false !== $post && $del < $post );
+t_ok( 'a new secret (64 hex) is stored with the store id, the BTCPay entry kept', 'WH2' === $wh['coinsnap']['id'] && 1 === preg_match( '/^[0-9a-f]{64}$/', $wh['coinsnap']['secret'] ) && 'STORE' === $wh['coinsnap']['store_id'] && 'btcsecret' === $wh['btcpay']['secret'] );
+t_ok( 'the secret is not in the AJAX reply', false === strpos( json_encode( $out->payload ), $wh['coinsnap']['secret'] ) );
+$NEWSECRET = $wh['coinsnap']['secret'];
+
+// A webhook signed with the old secret is refused now; the new one is accepted (a record of this store).
+t_create_route( 'REG1' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'Reg', 'bbf_email' => 'reg@example.test', 'bbf_product_ids' => array( 0 ) ) );
+t_invoice( 'REG1', 'Settled', 9 );
+t_ok( 'webhook with the old secret: 401; with the new secret: 200 and settled', 401 === t_deliver( t_webhook( 'REG1', 'Settled', 'whsecret' ) ) && 200 === t_deliver( t_webhook( 'REG1', 'Settled', $NEWSECRET ) ) && 'settled' === $db->t_booking( 'REG1' )['status'] );
+$saved_wh                                                    = get_option( 'coinsnapbbf_webhook' );
+$GLOBALS['t_opts']['coinsnapbbf_webhook']['coinsnap']['store_id'] = 'OTHERSTORE';
+t_ok( 'a correctly signed webhook whose saved record names another store: 401 (core 1.3.0)', 401 === t_deliver( t_webhook( 'REG1', 'Settled', $NEWSECRET ) ) && false !== strpos( $t_log(), 'secret for another store' ) );
+$GLOBALS['t_opts']['coinsnapbbf_webhook'] = $saved_wh;
+
+// Refusals: shown to the admin (AJAX reply, settings page), logged by the core, then a 5-minute back-off.
+t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 400, array( 'message' => 'No webhooks found.' ) ) );
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 400, array( 'message' => 'Webhook URL must be a valid HTTPS URL.' ) ) );
+$out = $t_ajax( 'handle_reregister_webhook' );
+t_ok( "Re-register refused: the admin sees the API's status and message", $out && false === $out->payload['success'] && false !== strpos( (string) $out->payload['data'], 'HTTP 400: Webhook URL must be a valid HTTPS URL.' ) );
+t_ok( '...the core logged it (status and message; no key, secret or store id)', false !== strpos( $t_log(), 'webhook create failed status=400 message=Webhook URL must be a valid HTTPS URL.' ) && ! preg_match( '/APIKEY|whsecret|' . $NEWSECRET . '|STORE/', $t_log() ) );
+// No usable record saved (as when the BTCPay "Connect" wizard's ensure() failed after deleting ours).
+unset( $GLOBALS['t_opts']['coinsnapbbf_webhook']['coinsnap'] );
+$GLOBALS['t_settings_errors'] = array();
+$GLOBALS['t_http_log']        = array();
 ob_start();
 $plugin->ensure_webhook_on_settings_page();
 settings_errors( 'coinsnapbbf_settings' );
 $page = ob_get_clean();
-t_ok( 'settings page with no stored webhook: registers, and shows the refusal', 1 === count( t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) ) && false !== strpos( $page, 'HTTP 403: This store has reached its webhook limit.' ) );
-t_ok( '...logged too', false !== strpos( $t_log(), 'webhook registration refused: HTTP 403' ) );
-$GLOBALS['t_http_log'] = array();
-$plugin->ensure_webhook_on_settings_page();
-t_ok( '...the next page view within 10 minutes does not try again', array() === $GLOBALS['t_http_log'] );
+t_ok( 'settings page right after the refusal: shows the reason, asks nothing (back-off)', false !== strpos( $page, 'HTTP 400: Webhook URL must be a valid HTTPS URL.' ) && array() === $GLOBALS['t_http_log'] );
 t_ok( 'the settings page calls settings_errors() for coinsnapbbf_settings', false !== strpos( (string) file_get_contents( $root . '/src/Admin/class-coinsnapbbf-admin-settings.php' ), "settings_errors( \\CoinsnapBBF\\CoinsnapBBF_Constants::OPTION_KEY )" ) );
-unset( $GLOBALS['t_trans']['coinsnapbbf_webhook_try_coinsnap'] );
-t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( 'id' => 'WH3', 'secret' => 'thirdsecret', 'url' => 'https://site.test/wp-json/coinsnapbbf/v1/webhook/coinsnap' ) ) );
-$plugin->ensure_webhook_on_settings_page();
-t_ok( 'settings page: a missing webhook is registered and stored', 'thirdsecret' === get_option( 'coinsnapbbf_webhook' )['coinsnap']['secret'] );
+delete_transient( 'coinsnapbbf-bookings_webhook_backoff' );
+$GLOBALS['t_opts']['coinsnapbbf_webhook']['coinsnap'] = array( 'id' => 'GONE', 'secret' => 'gonesecret', 'url' => $WH_URL, 'store_id' => 'STORE' );
+$GLOBALS['t_http_log']                                = array();
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 403, array( 'message' => 'This store has reached its webhook limit. Please contact support to raise it.' ) ) );
+$GLOBALS['t_settings_errors'] = array();
+$plugin->maybe_register_webhook_on_save( array(), $GLOBALS['t_opts']['coinsnapbbf_settings'] );
+t_ok( 'settings save at the webhook limit: the refusal (HTTP 403 and message) becomes a settings error', 1 === count( $GLOBALS['t_settings_errors'] ) && false !== strpos( $GLOBALS['t_settings_errors'][0][2], 'HTTP 403: This store has reached its webhook limit.' ) );
+t_ok( 'a saved record whose webhook is gone at the server: settings save asks the list and tries to create one', 1 <= count( t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) ) );
+
+// Settings page load when nothing usable is saved (e.g. the BTCPay wizard's ensure() failed): one try.
+delete_transient( 'coinsnapbbf-bookings_webhook_backoff' );
+unset( $GLOBALS['t_opts']['coinsnapbbf_webhook']['coinsnap'] );
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( 'id' => 'WH3', 'url' => $WH_URL ) ) );
 $GLOBALS['t_http_log'] = array();
 $plugin->ensure_webhook_on_settings_page();
-t_ok( 'settings page with a stored webhook: no API call', array() === $GLOBALS['t_http_log'] );
+t_ok( 'settings page with no usable record: registers once', 1 === count( t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) ) && 'WH3' === get_option( 'coinsnapbbf_webhook' )['coinsnap']['id'] );
+$GLOBALS['t_http_log'] = array();
+$plugin->ensure_webhook_on_settings_page();
+$plugin->ensure_webhook_on_settings_page();
+t_ok( 'settings page with a connected webhook: no API call (no second webhook)', array() === $GLOBALS['t_http_log'] );
 
-// Re-register when the server cannot be asked, or refuses: the previous record stays.
+// The webhook list can't be read: nothing is written, the record stays.
 $before = get_option( 'coinsnapbbf_webhook' );
 t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 502, array() ) );
 $GLOBALS['t_http_log'] = array();
-$_POST                 = array( 'apiNonce' => 'nonce-coinsnap-ajax-nonce' );
-try {
-	$plugin->handle_reregister_webhook();
-	$out = null;
-} catch ( T_Exit $e ) {
-	$out = $e;
-}
-t_ok( 'Re-register while the server cannot be asked: error, nothing created, previous record kept', $out && false === $out->payload['success'] && array() === t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) && $before === get_option( 'coinsnapbbf_webhook' ) );
-t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 400, array( 'message' => 'No webhooks found.' ) ) );
-t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 429, array( 'message' => 'Too many webhook URL changes today.' ) ) );
-try {
-	$plugin->handle_reregister_webhook();
-	$out = null;
-} catch ( T_Exit $e ) {
-	$out = $e;
-}
-t_ok( 'Re-register refused: error with the reason, previous record kept', $out && false !== strpos( (string) $out->payload['data'], 'HTTP 429: Too many webhook URL changes today.' ) && $before === get_option( 'coinsnapbbf_webhook' ) );
+$out                   = $t_ajax( 'handle_reregister_webhook' );
+t_ok( 'Re-register while the server cannot be asked: error, no write, record kept', $out && false === $out->payload['success'] && array() === t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) && array() === t_requests( 'DELETE ' ) && $before === get_option( 'coinsnapbbf_webhook' ) );
+t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( array( 'id' => 'WH3', 'url' => $WH_URL ) ) ) );
+delete_transient( 'coinsnapbbf-bookings_webhook_backoff' );
+$t_wh_secret = get_option( 'coinsnapbbf_webhook' )['coinsnap']['secret'];
 
 // =====================================================================================
 // vendor/ matches composer.lock (full byte check: php tests/core-bundle-test.php --verify).
@@ -739,7 +747,9 @@ echo "== uninstall\n";
 $GLOBALS['t_opts']['wbppc_settings']                                         = array( 'x' => 1 );
 $GLOBALS['t_opts']['coinsnap_core_inv_' . md5( 'wbppc_settings|INV1' )]      = array( 'amount' => '1', 'currency' => 'SATS' );
 $GLOBALS['t_opts']['coinsnap_core_records_since']                            = 123;
-t_ok( 'records exist before uninstall', false !== $rec( 'INV1' ) );
+t_ok( 'records exist before uninstall, and core 1.3.0\'s index of them', false !== $rec( 'INV1' ) && is_array( get_option( 'coinsnap_core_inv_index_' . md5( 'coinsnapbbf_settings' ) ) ) );
+// A record known only through the index (its payment row is gone): InvoiceCheck::delete_all() finds it.
+\CoinsnapCore\Webhook\InvoiceCheck::record( \CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory::make_instance(), 'ORPHAN', '1.00', 'EUR' );
 // A network of two sites: site 2 has its own tables, options and records.
 $db->t_create( 'wp_2_' );
 switch_to_blog( 2 );
@@ -761,7 +771,7 @@ $site2 = $GLOBALS['t_blog_opts'][2];
 t_ok( 'multisite: site 2 lost its options and amount records, kept another plugin\'s option', ! isset( $site2['coinsnapbbf_settings'] ) && ! isset( $site2['coinsnapbbf_discount'] ) && ! isset( $site2[ 'coinsnap_core_inv_' . md5( 'coinsnapbbf_settings|S2INV' ) ] ) && array( 'site2' => 1 ) === $site2['wbppc_settings'] );
 t_ok( 'multisite: site 2 tables dropped', null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_2_coinsnapbbf_payments'" ) && null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_2_coinsnapbbf_bookings'" ) );
 t_ok( 'own options are gone', false === get_option( 'coinsnapbbf_settings' ) && false === get_option( 'coinsnapbbf_webhook' ) && false === get_option( 'coinsnapbbf_discount' ) && false === get_option( Upgrade::FLAG ) );
-t_ok( "own amount records are gone", false === $rec( 'INV1' ) && false === $rec( 'OLD1' ) );
+t_ok( "own amount records are gone (also one known only to the index), and the index", false === $rec( 'INV1' ) && false === $rec( 'OLD1' ) && false === $rec( 'ORPHAN' ) && false === get_option( 'coinsnap_core_inv_index_' . md5( 'coinsnapbbf_settings' ) ) );
 t_ok( "another plugin's options and amount records stay", array( 'x' => 1 ) === get_option( 'wbppc_settings' ) && false !== get_option( 'coinsnap_core_inv_' . md5( 'wbppc_settings|INV1' ) ) && 123 === get_option( 'coinsnap_core_records_since' ) );
 t_ok( 'rate-limit slots and the log directory are gone', 0 === (int) $db->get_var( "SELECT COUNT(*) FROM wp_options WHERE option_name LIKE 'coinsnapbbf_rl_%'" ) && ! is_dir( BBF_TEST_UPLOADS . '/coinsnapbbf-logs' ) );
 t_ok( 'own tables are dropped', null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_coinsnapbbf_bookings'" ) && null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_coinsnapbbf_payments'" ) );
