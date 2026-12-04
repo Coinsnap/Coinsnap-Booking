@@ -47,7 +47,21 @@ class CoinsnapBBF_Util_Rate_Limit {
 
 		self::forget_old( $family, $slot_window );
 
-		for ( $i = 1; $i <= $limit; $i++ ) {
+		// Count first: at the limit, one query answers; below it, claiming starts after the taken slots
+		// (parallel requests may have taken more meanwhile; the INSERT IGNORE loop still decides).
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- must be current.
+		$taken = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT COUNT(*) FROM %i WHERE option_name LIKE %s',
+				$wpdb->options,
+				$wpdb->esc_like( $base ) . '%'
+			)
+		);
+		if ( $taken >= $limit ) {
+			return false;
+		}
+
+		for ( $i = $taken + 1; $i <= $limit; $i++ ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- atomic slot claim, never read through the options API.
 			$inserted = $wpdb->query(
 				$wpdb->prepare(

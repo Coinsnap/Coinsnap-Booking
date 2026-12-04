@@ -173,6 +173,7 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 						class="coinsnapbbf-product-control"
 						value="<?php echo esc_attr( (string) $index ); ?>"
 						data-minor="<?php echo esc_attr( (string) $minor ); ?>"
+						data-key="<?php echo esc_attr( \CoinsnapBBF\Services\CoinsnapBBF_Services_Payment_Service::product_key( $product ) ); ?>"
 					/>
 					<span class="coinsnapbbf-product-info">
 						<span class="coinsnapbbf-product-description"><?php echo esc_html( $description ); ?></span>

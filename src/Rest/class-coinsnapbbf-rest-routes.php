@@ -196,6 +196,8 @@ class CoinsnapBBF_Rest_Routes {
 			return $not_paid; // Not an invoice of this plugin: the payment server is not asked.
 		}
 		if ( 'paid' === $row['payment_status'] ) {
+			// Paid by our own record: finish anything left (booking settled, merchant e-mail not yet sent).
+			CoinsnapBBF_Services_Webhook_Handler::resume( $invoice_id );
 			return new \WP_REST_Response( array( 'success' => true, 'data' => array( 'paid' => true ) ), 200 );
 		}
 		if ( ! in_array( $row['payment_status'], array( 'unpaid', 'failed' ), true ) ) {

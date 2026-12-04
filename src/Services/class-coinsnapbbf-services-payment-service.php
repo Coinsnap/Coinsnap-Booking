@@ -290,9 +290,23 @@ class CoinsnapBBF_Services_Payment_Service {
 	}
 
 	/**
+	 * A short value that identifies a saved product's name and price, printed next to its index on the
+	 * page and sent back with it. If the merchant changed or reordered the products after the page was
+	 * loaded, the index now points at another product and the value no longer matches. Not a secret.
+	 *
+	 * @param array $product Saved product (article_number, description, fiat_price).
+	 * @return string 12 hex characters.
+	 */
+	public static function product_key( array $product ): string {
+		return substr( md5( (string) ( $product['article_number'] ?? '' ) . "\n" . (string) ( $product['description'] ?? '' ) . "\n" . (string) ( $product['fiat_price'] ?? '' ) ), 0, 12 );
+	}
+
+	/**
 	 * The enabled products the visitor ticked, from the saved list, or an error message.
 	 *
-	 * bbf_product_ids: indexes in the saved list; each must be an enabled product and appear once.
+	 * bbf_product_ids: indexes in the saved list; each must be an enabled product and appear once, and
+	 * bbf_product_keys (same order) must hold product_key() of the product now at that index, so a page
+	 * loaded before the merchant changed the products books nothing instead of another product.
 	 * Pages cached before this version send bbf_products (prices) instead: a price is accepted only
 	 * when exactly one enabled product has it, so two products with the same price are never mixed up.
 	 *
@@ -311,6 +325,7 @@ class CoinsnapBBF_Services_Payment_Service {
 
 		$ids    = isset( $post_data['bbf_product_ids'] ) && is_array( $post_data['bbf_product_ids'] ) ? array_values( $post_data['bbf_product_ids'] ) : null;
 		$prices = isset( $post_data['bbf_products'] ) && is_array( $post_data['bbf_products'] ) ? array_values( $post_data['bbf_products'] ) : null;
+		$keys   = isset( $post_data['bbf_product_keys'] ) && is_array( $post_data['bbf_product_keys'] ) ? array_values( $post_data['bbf_product_keys'] ) : array();
 		$picked = null !== $ids ? $ids : $prices;
 		if ( empty( $picked ) ) {
 			return __( 'Please select at least one product.', 'coinsnap-bitcoin-booking-form' );
@@ -319,8 +334,9 @@ class CoinsnapBBF_Services_Payment_Service {
 			return $invalid;
 		}
 
+		$changed  = __( 'The booking form has changed since this page was loaded. Please reload the page and choose again.', 'coinsnap-bitcoin-booking-form' );
 		$selected = array();
-		foreach ( $picked as $raw ) {
+		foreach ( $picked as $position => $raw ) {
 			if ( ! is_scalar( $raw ) || ! is_numeric( $raw ) ) {
 				return $invalid;
 			}
@@ -343,6 +359,12 @@ class CoinsnapBBF_Services_Payment_Service {
 					return $invalid;
 				}
 				$index = $matches[0];
+			}
+			if ( null !== $ids ) {
+				$key = $keys[ $position ] ?? null;
+				if ( ! is_string( $key ) || ! isset( $enabled[ $index ] ) || ! hash_equals( self::product_key( $enabled[ $index ] ), $key ) ) {
+					return $changed;
+				}
 			}
 			if ( ! isset( $enabled[ $index ] ) || isset( $selected[ $index ] ) ) {
 				return $invalid;

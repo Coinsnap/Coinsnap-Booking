@@ -279,9 +279,12 @@
 		var formId   = $wrap.data( 'form-id' );
 
 		// Collect the selected products by their index in the saved form (the server looks up name and price).
+		// With each index goes the product's key, so the server can tell when the form changed since this page loaded.
 		var products = [];
+		var keys     = [];
 		$wrap.find( '.coinsnapbbf-product-control:checked' ).each( function () {
 			products.push( parseInt( $( this ).val(), 10 ) );
+			keys.push( String( $( this ).attr( 'data-key' ) || '' ) ); // attr(): .data() would turn a key like "1e5…" into a number
 		} );
 
 		// Client-side validation.
@@ -318,6 +321,7 @@
 				bbf_notes   : $.trim( $form.find( '[name="bbf_notes"]' ).val() ),
 				bbf_website : $form.find( '[name="bbf_website"]' ).val(), // honeypot
 				bbf_product_ids: products,
+				bbf_product_keys: keys,
 			} ),
 		} )
 		.done( function ( response ) {

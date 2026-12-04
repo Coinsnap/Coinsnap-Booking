@@ -28,9 +28,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Both paid paths, the signed webhook (CoinsnapBBF_Rest_Routes) and the public status poll, end in
  * process(), after the payment server's API was asked (core InvoiceCheck: Settled, created here, the
- * recorded amount and currency). A booking is fulfilled (status 'settled', merchant e-mail, action
- * coinsnapbbf_booking_settled) only by the call for which PaymentTable::mark_paid_once() returns true,
- * so webhook retries, replays and the poll together fulfil it exactly once.
+ * recorded amount and currency). The core payment row moves to 'paid' once (PaymentTable::mark_paid_once()),
+ * and the action coinsnapbbf_booking_settled fires only for that call. The booking is set 'settled' first,
+ * then the merchant e-mail is sent and marked (merchant_mailed). A booking that is settled but whose
+ * e-mail was not sent (wp_mail() failed, or the request died before) gets it on the next webhook retry
+ * or status poll for that invoice; a claim in the database keeps it at most once.
  *
  * Non-paid events change little: an invoice the API reports Expired or Invalid moves the core payment
  * row from 'unpaid' to 'failed' (a late payment can still move it to 'paid') and the booking from
@@ -62,11 +64,21 @@ class CoinsnapBBF_Services_Webhook_Handler {
 		$inst = ProviderFactory::make_instance();
 
 		if ( $paid ) {
-			if ( true !== PaymentTable::mark_paid_once( $inst, $invoice_id ) ) {
-				return false; // Already paid (retry, replay, poll) or not ours.
+			$first = true === PaymentTable::mark_paid_once( $inst, $invoice_id );
+			if ( ! $first && ! self::row_paid( $invoice_id ) ) {
+				return false; // Not ours (no row) or a row the core does not move to paid.
 			}
-			self::fulfil( $invoice_id );
-			return true;
+			self::resume( $invoice_id );
+			if ( $first ) {
+				/**
+				 * Fires once when a booking has been paid.
+				 *
+				 * @param string     $invoice_id Invoice id.
+				 * @param array|null $booking    Booking row.
+				 */
+				do_action( 'coinsnapbbf_booking_settled', $invoice_id, CoinsnapBBF_DB_Manager::get_by_invoice_id( $invoice_id ) );
+			}
+			return $first;
 		}
 
 		if ( 'Expired' === $api_status || 'Invalid' === $api_status ) {
@@ -86,25 +98,36 @@ class CoinsnapBBF_Services_Webhook_Handler {
 	}
 
 	/**
-	 * Mark the booking settled and notify the merchant. Called once per invoice (see process()).
+	 * Finish the work of a paid invoice whose core row is 'paid': booking settled (if not yet), then
+	 * the merchant e-mail if it has not been sent. Safe to call again: each step happens once.
+	 * The status poll calls this for a row that is already paid, so a lost e-mail is retried there too.
 	 *
 	 * @param string $invoice_id Invoice id.
 	 * @return void
 	 */
-	private static function fulfil( string $invoice_id ): void {
-		CoinsnapBBF_DB_Manager::update_status( $invoice_id, 'settled' );
-		$booking = CoinsnapBBF_DB_Manager::get_by_invoice_id( $invoice_id );
-		if ( is_array( $booking ) ) {
-			self::send_merchant_email( $booking );
+	public static function resume( string $invoice_id ): void {
+		if ( '' === $invoice_id || ! \coinsnapbbf_core_ok() || ! self::row_paid( $invoice_id ) ) {
+			return;
 		}
+		CoinsnapBBF_DB_Manager::settle( $invoice_id );
+		if ( ! CoinsnapBBF_DB_Manager::claim_mail( $invoice_id ) ) {
+			return; // Sent already, being sent by another request, or no settled booking.
+		}
+		$booking = CoinsnapBBF_DB_Manager::get_by_invoice_id( $invoice_id );
+		CoinsnapBBF_DB_Manager::finish_mail( $invoice_id, is_array( $booking ) ? self::send_merchant_email( $booking ) : true );
+	}
 
-		/**
-		 * Fires once when a booking has been paid.
-		 *
-		 * @param string     $invoice_id Invoice id.
-		 * @param array|null $booking    Booking row.
-		 */
-		do_action( 'coinsnapbbf_booking_settled', $invoice_id, $booking );
+	/**
+	 * Whether the core payment row of this invoice is 'paid'.
+	 *
+	 * @param string $invoice_id Invoice id.
+	 * @return bool
+	 */
+	private static function row_paid( string $invoice_id ): bool {
+		global $wpdb;
+		$table = PaymentTable::table_name( ProviderFactory::make_instance(), $wpdb );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- must be current.
+		return 'paid' === $wpdb->get_var( $wpdb->prepare( 'SELECT payment_status FROM %i WHERE payment_invoice_id = %s', $table, $invoice_id ) );
 	}
 
 	// ── Private helpers ───────────────────────────────────────────────────────── //
@@ -116,9 +139,9 @@ class CoinsnapBBF_Services_Webhook_Handler {
 	 * stored in the `_coinsnapbbf_payment_settings` meta key as `merchant_email`.
 	 *
 	 * @param array $booking Booking row from the DB (products already decoded).
-	 * @return void
+	 * @return bool False only when wp_mail() failed (the e-mail is tried again later).
 	 */
-	private static function send_merchant_email( array $booking ): void {
+	private static function send_merchant_email( array $booking ): bool {
 		$to = (string) get_option( 'admin_email', '' );
 
 		// Per-form merchant email override.
@@ -132,7 +155,7 @@ class CoinsnapBBF_Services_Webhook_Handler {
 		}
 
 		if ( ! is_email( $to ) ) {
-			return; // No valid recipient – bail silently.
+			return true; // No valid recipient: nothing to send, nothing to retry.
 		}
 
 		$form_title = $form_id ? (string) get_the_title( $form_id ) : __( 'Unknown Form', 'coinsnap-bitcoin-booking-form' );
@@ -153,7 +176,7 @@ class CoinsnapBBF_Services_Webhook_Handler {
 		$body    = self::build_email_html( $booking, $form_title, $products, $amount, $currency );
 		$headers = array( 'Content-Type: text/html; charset=UTF-8' );
 
-		wp_mail( $to, $subject, $body, $headers );
+		return (bool) wp_mail( $to, $subject, $body, $headers );
 	}
 
 	/**

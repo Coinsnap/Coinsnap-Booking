@@ -255,6 +255,7 @@ t_ok( 'settled booking got none', false === $rec( 'OLD3' ) );
 t_ok( "payment row 'pending' (old handler) is 'unpaid' again", 'unpaid' === $db->t_payment_status( 'OLD4' ) );
 t_ok( "payment row 'expired' (old handler) is 'failed'", 'failed' === $db->t_payment_status( 'OLD5' ) );
 t_ok( 'the bookings table schema was updated (dbDelta ran)', ! empty( $GLOBALS['t_dbdelta'] ) );
+t_ok( 'schema 3: bookings settled before the update are marked as mailed, pending ones are not', '1' === (string) $db->t_booking( 'OLD3' )['merchant_mailed'] && '0' === (string) $db->t_booking( 'OLD1' )['merchant_mailed'] && 3 === (int) get_option( 'coinsnapbbf_db_version' ) );
 
 // The back-filled pending booking can still be paid, once.
 t_invoice( 'OLD1', 'Settled', 15.5 );
@@ -397,6 +398,16 @@ $_SERVER['REMOTE_ADDR'] = '2001:db8:1:3::5';
 $v6c                    = \CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::client_address();
 t_ok( 'IPv6 addresses of one /64 share a counter, another /64 does not', $v6a === $v6b && $v6a !== $v6c );
 t_ok( 'the slots are rows in the options table, never autoloaded', (int) $db->get_var( "SELECT COUNT(*) FROM wp_options WHERE option_name LIKE 'coinsnapbbf_rl_%' AND autoload = 'no'" ) > 0 );
+$full = array();
+for ( $i = 0; $i < 6; $i++ ) {
+	$full[] = \CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::claim( 'n2-test', 5, 600 );
+}
+$db->t_queries = 0;
+$again         = \CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::claim( 'n2-test', 5, 600 );
+t_ok( 'a full bucket answers with a count, not one query per slot (' . $db->t_queries . ' queries)', array( true, true, true, true, true, false ) === $full && false === $again && $db->t_queries <= 2 );
+$db->t_queries = 0;
+\CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::claim( 'n2-other', 120, 60 );
+t_ok( 'the first claim of a bucket takes slot 1 at once (' . $db->t_queries . ' queries)', $db->t_queries <= 3 );
 $GLOBALS['t_rl']        = 1000;
 $_SERVER['REMOTE_ADDR'] = '198.51.100.1';
 
@@ -417,6 +428,19 @@ t_ok( 'a cached old page sending the shared price 50 is refused (ambiguous)', 40
 t_ok( '...none of these asked the API', array() === $GLOBALS['t_http_log'] );
 t_create_route( 'OLDPAGE' );
 t_ok( 'a cached old page sending a unique price (30) still works', 200 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_products' => array( 30 ) ) )->status );
+
+// A page loaded before the merchant changed the products: the index now points at another product.
+$html13   = \CoinsnapBBF\Shortcode\CoinsnapBBF_Shortcode_Booking_Form::render( array( 'id' => 13 ) );
+$tue_key  = \CoinsnapBBF\Services\CoinsnapBBF_Services_Payment_Service::product_key( $GLOBALS['t_meta'][13]['_coinsnapbbf_products'][1] );
+t_ok( 'form page: each product carries the key of its saved name and price', false !== strpos( $html13, 'data-key="' . $tue_key . '"' ) );
+$saved13 = $GLOBALS['t_meta'][13]['_coinsnapbbf_products'];
+$GLOBALS['t_meta'][13]['_coinsnapbbf_products'] = array( $saved13[0], array( 'article_number' => 'W', 'description' => 'Wednesday 10:00', 'fiat_price' => '70', 'enabled' => '1' ), $saved13[2] );
+$GLOBALS['t_http_log'] = array();
+$res = t_create( array( 'form_id' => 13, 'bbf_name' => 'Stale', 'bbf_email' => 'stale@example.test', 'bbf_product_ids' => array( 1 ), 'bbf_product_keys' => array( $tue_key ) ) );
+t_ok( 'stale page (Tuesday was replaced by Wednesday at index 1): refused with "form has changed", no invoice', 400 === $res->status && false !== strpos( (string) $res->data['message'], 'has changed' ) && array() === $GLOBALS['t_http_log'] );
+$res = t_create( array( 'form_id' => 13, 'bbf_name' => 'Nokey', 'bbf_email' => 'nokey@example.test', 'bbf_product_ids' => array( 1 ), 'bbf_product_keys' => array() ) );
+t_ok( 'an index without its key is refused, no invoice', 400 === $res->status && array() === $GLOBALS['t_http_log'] );
+$GLOBALS['t_meta'][13]['_coinsnapbbf_products'] = $saved13;
 
 // The booking cannot be stored: the visitor is not sent to the invoice.
 t_create_route( 'TUE' ); // an invoice id that already has a booking: the insert fails
@@ -513,6 +537,37 @@ t_create_route( 'INV5' );
 t_create( array( 'form_id' => 10, 'bbf_name' => 'Ed', 'bbf_email' => 'ed@example.test', 'bbf_products' => array( 10 ) ) );
 t_invoice( 'INV5', 'Invalid', 9 );
 t_ok( 'Invalid while pending: booking cancelled, payment failed', 200 === t_deliver( t_webhook( 'INV5', 'Invalid' ) ) && 'cancelled' === $db->t_booking( 'INV5' )['status'] && 'failed' === $db->t_payment_status( 'INV5' ) );
+
+$settled_before = did_action( 'coinsnapbbf_booking_settled' );
+// Merchant e-mail: settled first, then sent, then marked; a lost e-mail is sent on the next retry or poll, once.
+t_create_route( 'MAILX' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'Mx', 'bbf_email' => 'mx@example.test', 'bbf_product_ids' => array( 0 ) ) );
+t_invoice( 'MAILX', 'Settled', 9 );
+$GLOBALS['t_mail_fails'] = true;
+t_ok( 'Settled while the mail server refuses: 200, booking settled, no mail, not marked', 200 === t_deliver( t_webhook( 'MAILX' ) ) && 'settled' === $db->t_booking( 'MAILX' )['status'] && 0 === t_mails( 'MAILX' ) && '0' === (string) $db->t_booking( 'MAILX' )['merchant_mailed'] );
+$GLOBALS['t_mail_fails'] = false;
+t_ok( 'the webhook retry sends it and marks the booking', 200 === t_deliver( t_webhook( 'MAILX' ) ) && 1 === t_mails( 'MAILX' ) && '1' === (string) $db->t_booking( 'MAILX' )['merchant_mailed'] );
+t_ok( 'further retries and polls send nothing more', 200 === t_deliver( t_webhook( 'MAILX' ) ) && true === t_poll( 'MAILX' ) && 1 === t_mails( 'MAILX' ) );
+t_create_route( 'MAILY' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'My', 'bbf_email' => 'my@example.test', 'bbf_product_ids' => array( 0 ) ) );
+t_invoice( 'MAILY', 'Settled', 9 );
+$GLOBALS['t_mail_fails'] = true;
+t_deliver( t_webhook( 'MAILY' ) );
+$GLOBALS['t_mail_fails'] = false;
+$GLOBALS['t_http_log']   = array();
+t_ok( 'a lost e-mail is also sent by the next status poll (no API call needed: the row is paid)', true === t_poll( 'MAILY' ) && 1 === t_mails( 'MAILY' ) && array() === $GLOBALS['t_http_log'] );
+t_create_route( 'MAILZ' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'Mz', 'bbf_email' => 'mz@example.test', 'bbf_product_ids' => array( 0 ) ) );
+$db->query( "UPDATE wp_coinsnapbbf_payments SET payment_status = 'paid' WHERE payment_invoice_id = 'MAILZ'" );
+t_invoice( 'MAILZ', 'Settled', 9 );
+t_ok( 'row paid but the request died before the booking was settled: the next webhook settles it and mails once', 200 === t_deliver( t_webhook( 'MAILZ' ) ) && 'settled' === $db->t_booking( 'MAILZ' )['status'] && 1 === t_mails( 'MAILZ' ) && 200 === t_deliver( t_webhook( 'MAILZ' ) ) && 1 === t_mails( 'MAILZ' ) );
+t_create_route( 'MAILW' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'Mw', 'bbf_email' => 'mw@example.test', 'bbf_product_ids' => array( 0 ) ) );
+t_invoice( 'MAILW', 'Settled', 9 );
+$db->query( "UPDATE wp_coinsnapbbf_payments SET payment_status = 'paid' WHERE payment_invoice_id = 'MAILW'" );
+$db->query( "UPDATE wp_coinsnapbbf_bookings SET status = 'settled', merchant_mailed = 2 WHERE invoice_id = 'MAILW'" );
+t_ok( 'an e-mail claimed by a request that then died is not sent again (at most once)', 200 === t_deliver( t_webhook( 'MAILW' ) ) && 0 === t_mails( 'MAILW' ) );
+t_ok( 'coinsnapbbf_booking_settled fired only for the calls that marked a row paid (MAILX, MAILY; not MAILZ or MAILW, whose rows were already paid)', 2 === did_action( 'coinsnapbbf_booking_settled' ) - $settled_before );
 
 // BTCPay webhook signature.
 $GLOBALS['t_opts']['coinsnapbbf_webhook']['btcpay'] = array( 'id' => 'BW', 'secret' => 'btcsecret', 'url' => '' );
@@ -683,8 +738,26 @@ $GLOBALS['t_opts']['wbppc_settings']                                         = a
 $GLOBALS['t_opts']['coinsnap_core_inv_' . md5( 'wbppc_settings|INV1' )]      = array( 'amount' => '1', 'currency' => 'SATS' );
 $GLOBALS['t_opts']['coinsnap_core_records_since']                            = 123;
 t_ok( 'records exist before uninstall', false !== $rec( 'INV1' ) );
+// A network of two sites: site 2 has its own tables, options and records.
+$db->t_create( 'wp_2_' );
+switch_to_blog( 2 );
+update_option( 'coinsnapbbf_settings', array( 'payment_provider' => 'coinsnap' ) );
+update_option( 'coinsnapbbf_discount', array( 'enabled' => true, 'type' => 'fixed', 'value' => 1.0 ) );
+update_option( 'wbppc_settings', array( 'site2' => 1 ) );
+$db->insert( 'wp_2_coinsnapbbf_payments', array( 'source_id' => 1, 'transaction_id' => 't', 'customer_name' => 'S2', 'customer_email' => 's2@example.test', 'amount' => 1, 'currency' => 'EUR', 'payment_provider' => 'coinsnap', 'payment_invoice_id' => 'S2INV', 'payment_status' => 'unpaid' ) );
+update_option( 'coinsnap_core_inv_' . md5( 'coinsnapbbf_settings|S2INV' ), array( 'amount' => '1', 'currency' => 'EUR' ) );
+restore_current_blog();
+$GLOBALS['t_multisite'] = true;
+$GLOBALS['t_sites']     = array( 1, 2 );
+$GLOBALS['t_switches']  = 0;
+$GLOBALS['t_restores']  = 0;
 define( 'WP_UNINSTALL_PLUGIN', 'bitcoin-booking-form/coinsnap-bitcoin-booking-form.php' );
 require $root . '/uninstall.php';
+t_ok( 'multisite: every site was visited and switched back (2 switches, 2 restores, main site current again)', 2 === $GLOBALS['t_switches'] && 2 === $GLOBALS['t_restores'] && 1 === $GLOBALS['t_blog'] && 'wp_' === $db->prefix );
+t_ok( 'multisite: sites are read in bounded pages (number 100)', 100 === (int) ( $GLOBALS['t_get_sites_calls'][0]['number'] ?? 0 ) );
+$site2 = $GLOBALS['t_blog_opts'][2];
+t_ok( 'multisite: site 2 lost its options and amount records, kept another plugin\'s option', ! isset( $site2['coinsnapbbf_settings'] ) && ! isset( $site2['coinsnapbbf_discount'] ) && ! isset( $site2[ 'coinsnap_core_inv_' . md5( 'coinsnapbbf_settings|S2INV' ) ] ) && array( 'site2' => 1 ) === $site2['wbppc_settings'] );
+t_ok( 'multisite: site 2 tables dropped', null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_2_coinsnapbbf_payments'" ) && null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_2_coinsnapbbf_bookings'" ) );
 t_ok( 'own options are gone', false === get_option( 'coinsnapbbf_settings' ) && false === get_option( 'coinsnapbbf_webhook' ) && false === get_option( 'coinsnapbbf_discount' ) && false === get_option( Upgrade::FLAG ) );
 t_ok( "own amount records are gone", false === $rec( 'INV1' ) && false === $rec( 'OLD1' ) );
 t_ok( "another plugin's options and amount records stay", array( 'x' => 1 ) === get_option( 'wbppc_settings' ) && false !== get_option( 'coinsnap_core_inv_' . md5( 'wbppc_settings|INV1' ) ) && 123 === get_option( 'coinsnap_core_records_since' ) );

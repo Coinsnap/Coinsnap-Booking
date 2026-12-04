@@ -24,6 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * - Discount: copies coinsnapbbf_settings[bitcoin_discount_*] (stored there by the old, locally edited
  *   core) into the plugin's own option coinsnapbbf_discount, once. Needs no core.
+ * - Bookings table: brought to the current schema (CoinsnapBBF_DB_Manager::maybe_upgrade()). Needs no core.
  * - Core (only when coinsnapbbf_core_ok()): creates or updates the core payment table, which the
  *   activation hook leaves to this step; moves payment rows that the old webhook handler set to
  *   'pending'/'expired'/'cancelled' back to the values the core knows ('unpaid'/'failed'), so they can
@@ -50,6 +51,7 @@ class CoinsnapBBF_Util_Upgrade {
 	 */
 	public static function maybe_run(): void {
 		self::migrate_discount();
+		CoinsnapBBF_DB_Manager::maybe_upgrade();
 
 		$done    = self::MARK === get_option( self::FLAG );
 		$pending = (bool) get_option( self::PENDING );
@@ -60,7 +62,6 @@ class CoinsnapBBF_Util_Upgrade {
 		$inst = CoinsnapBBF_Util_Provider_Factory::make_instance();
 		PaymentTable::activate( $inst );
 		if ( ! $done ) {
-			CoinsnapBBF_DB_Manager::install();
 			self::normalize_payment_statuses( $inst );
 			self::record_open_invoices( $inst );
 			update_option( self::FLAG, self::MARK, true );
@@ -71,8 +72,9 @@ class CoinsnapBBF_Util_Upgrade {
 	/**
 	 * Copy the discount stored by the old core edit into coinsnapbbf_discount, once.
 	 *
-	 * The old keys stay in coinsnapbbf_settings (the core drops them on the next save), so going
-	 * back to the previous plugin version keeps the discount too.
+	 * The old keys stay in coinsnapbbf_settings (core 1.3.0 keeps keys its form does not send), so
+	 * going back to the previous plugin version keeps the discount too. They are copied only while
+	 * coinsnapbbf_discount does not exist, so a discount saved later is never overwritten by them.
 	 *
 	 * @return void
 	 */

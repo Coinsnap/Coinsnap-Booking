@@ -33,13 +33,14 @@ if ( ! defined( 'ABSPATH' ) ) {
  *   amount         DECIMAL(20,8)        – amount charged, in the form currency (8 decimals for BTC)
  *   currency       VARCHAR(10)          – ISO currency code
  *   provider       VARCHAR(50)          – coinsnap | btcpay
+ *   merchant_mailed TINYINT             – merchant e-mail: 0 not sent, 2 being sent, 1 sent (or nobody to send to)
  *   created_at     DATETIME
  *   updated_at     DATETIME
  */
 class CoinsnapBBF_DB_Manager {
 
 	/** Current schema version stored in WP options. */
-	private const SCHEMA_VERSION     = 2;
+	private const SCHEMA_VERSION     = 3;
 	private const SCHEMA_OPTION_KEY  = 'coinsnapbbf_db_version';
 
 	/**
@@ -77,6 +78,7 @@ class CoinsnapBBF_DB_Manager {
   amount decimal(20,8) NOT NULL DEFAULT '0.00000000',
   currency varchar(10) NOT NULL DEFAULT 'EUR',
   provider varchar(50) NOT NULL DEFAULT 'coinsnap',
+  merchant_mailed tinyint(1) NOT NULL DEFAULT 0,
   created_at datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   updated_at datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   PRIMARY KEY  (id),
@@ -89,6 +91,89 @@ class CoinsnapBBF_DB_Manager {
 		dbDelta( $sql );
 
 		update_option( self::SCHEMA_OPTION_KEY, self::SCHEMA_VERSION );
+	}
+
+	/**
+	 * Bring the table to the current schema when the stored version is older (no core needed).
+	 * Moving to version 3 adds merchant_mailed; bookings settled before it are marked as mailed,
+	 * so a webhook retry for an old invoice never sends its merchant e-mail again.
+	 *
+	 * @return void
+	 */
+	public static function maybe_upgrade(): void {
+		$stored = (int) get_option( self::SCHEMA_OPTION_KEY, 0 );
+		if ( $stored >= self::SCHEMA_VERSION ) {
+			return;
+		}
+		self::install();
+		if ( $stored > 0 && $stored < 3 ) {
+			global $wpdb;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- one-time migration.
+			$wpdb->query( $wpdb->prepare( "UPDATE %i SET merchant_mailed = 1 WHERE status = 'settled'", self::table_name() ) );
+		}
+	}
+
+	/**
+	 * Set a booking settled unless it already is (a paid invoice; never moves a booking back).
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @return bool True if the row changed.
+	 */
+	public static function settle( string $invoice_id ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- single conditional write.
+		$changed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE %i SET status = 'settled', updated_at = %s WHERE invoice_id = %s AND status <> 'settled'",
+				self::table_name(),
+				current_time( 'mysql' ),
+				$invoice_id
+			)
+		);
+		wp_cache_delete( 'booking_invoice_' . md5( $invoice_id ), 'coinsnapbbf' );
+		return 1 === $changed;
+	}
+
+	/**
+	 * Claim the merchant e-mail of a settled booking: 0 -> 2 in one statement, so only one request
+	 * (webhook, retry or poll) gets true.
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @return bool
+	 */
+	public static function claim_mail( string $invoice_id ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- atomic claim.
+		$changed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE %i SET merchant_mailed = 2 WHERE invoice_id = %s AND status = 'settled' AND merchant_mailed = 0",
+				self::table_name(),
+				$invoice_id
+			)
+		);
+		return 1 === $changed;
+	}
+
+	/**
+	 * After a claimed e-mail: 1 when it was handed to wp_mail() (or there is nobody to send it to),
+	 * back to 0 when wp_mail() failed, so the next webhook retry or poll tries again.
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @param bool   $sent       Whether it is done.
+	 * @return void
+	 */
+	public static function finish_mail( string $invoice_id, bool $sent ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- single conditional write.
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE %i SET merchant_mailed = %d WHERE invoice_id = %s AND merchant_mailed = 2',
+				self::table_name(),
+				$sent ? 1 : 0,
+				$invoice_id
+			)
+		);
+		wp_cache_delete( 'booking_invoice_' . md5( $invoice_id ), 'coinsnapbbf' );
 	}
 
 	/**

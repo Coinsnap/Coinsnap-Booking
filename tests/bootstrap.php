@@ -352,7 +352,45 @@ function wp_delete_file( $f ) {
 	}
 }
 function wp_mail( ...$a ) {
+	if ( ! empty( $GLOBALS['t_mail_fails'] ) ) {
+		return false; // the mail server refused it
+	}
 	$GLOBALS['t_mail'][] = $a;
+	return true;
+}
+
+// ---------- multisite ----------
+$GLOBALS['t_multisite'] = false;
+$GLOBALS['t_sites']     = array( 1 );
+$GLOBALS['t_blog']      = 1;
+$GLOBALS['t_blog_opts'] = array();
+$GLOBALS['t_blog_stack'] = array();
+function is_multisite() {
+	return $GLOBALS['t_multisite'];
+}
+function get_sites( $args = array() ) {
+	$GLOBALS['t_get_sites_calls'][] = $args;
+	return array_slice( $GLOBALS['t_sites'], (int) ( $args['offset'] ?? 0 ), (int) ( $args['number'] ?? 100 ) );
+}
+/** Each site has its own options and table prefix (wp_ for site 1, wp_N_ otherwise), as in WordPress. */
+function switch_to_blog( $id ) {
+	$GLOBALS['t_blog_stack'][]                       = $GLOBALS['t_blog'];
+	$GLOBALS['t_blog_opts'][ $GLOBALS['t_blog'] ] = $GLOBALS['t_opts'];
+	$GLOBALS['t_blog']                               = (int) $id;
+	$GLOBALS['t_opts']                               = $GLOBALS['t_blog_opts'][ (int) $id ] ?? array();
+	$GLOBALS['wpdb']->prefix                         = 1 === (int) $id ? 'wp_' : 'wp_' . (int) $id . '_';
+	$GLOBALS['wpdb']->options                        = $GLOBALS['wpdb']->prefix . 'options';
+	$GLOBALS['t_switches']                           = ( $GLOBALS['t_switches'] ?? 0 ) + 1;
+	return true;
+}
+function restore_current_blog() {
+	$prev                                            = array_pop( $GLOBALS['t_blog_stack'] );
+	$GLOBALS['t_blog_opts'][ $GLOBALS['t_blog'] ] = $GLOBALS['t_opts'];
+	$GLOBALS['t_blog']                               = (int) $prev;
+	$GLOBALS['t_opts']                               = $GLOBALS['t_blog_opts'][ (int) $prev ] ?? array();
+	$GLOBALS['wpdb']->prefix                         = 1 === (int) $prev ? 'wp_' : 'wp_' . (int) $prev . '_';
+	$GLOBALS['wpdb']->options                        = $GLOBALS['wpdb']->prefix . 'options';
+	$GLOBALS['t_restores']                           = ( $GLOBALS['t_restores'] ?? 0 ) + 1;
 	return true;
 }
 function get_bloginfo( $k = '' ) {
@@ -498,24 +536,28 @@ class T_Wpdb {
 		$this->pdo->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
 		$this->t_create();
 	}
-	public function t_create() {
-		$this->pdo->exec( "CREATE TABLE IF NOT EXISTS wp_options ( option_id INTEGER PRIMARY KEY AUTOINCREMENT, option_name TEXT NOT NULL UNIQUE, option_value TEXT NOT NULL, autoload TEXT NOT NULL DEFAULT 'yes' )" );
-		$this->pdo->exec(
+	/** Count of statements run (to check how many queries something costs). */
+	public $t_queries = 0;
+	/** The plugin's tables (and an options table) for a site prefix: wp_ (main site), wp_2_, ... */
+	public function t_create( $prefix = 'wp_' ) {
+		$sql = array(
+			"CREATE TABLE IF NOT EXISTS wp_options ( option_id INTEGER PRIMARY KEY AUTOINCREMENT, option_name TEXT NOT NULL UNIQUE, option_value TEXT NOT NULL, autoload TEXT NOT NULL DEFAULT 'yes' )",
 			"CREATE TABLE IF NOT EXISTS wp_coinsnapbbf_bookings (
 				id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id TEXT NOT NULL DEFAULT '' UNIQUE, form_id INTEGER NOT NULL DEFAULT 0,
 				status TEXT NOT NULL DEFAULT 'pending', customer_name TEXT NOT NULL DEFAULT '', customer_email TEXT NOT NULL DEFAULT '',
 				customer_notes TEXT NOT NULL DEFAULT '', products TEXT NOT NULL DEFAULT '', amount NUMERIC NOT NULL DEFAULT 0,
-				currency TEXT NOT NULL DEFAULT 'EUR', provider TEXT NOT NULL DEFAULT 'coinsnap',
-				created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '' )"
-		);
-		$this->pdo->exec(
+				currency TEXT NOT NULL DEFAULT 'EUR', provider TEXT NOT NULL DEFAULT 'coinsnap', merchant_mailed INTEGER NOT NULL DEFAULT 0,
+				created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '' )",
 			"CREATE TABLE IF NOT EXISTS wp_coinsnapbbf_payments (
 				id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, transaction_id TEXT NOT NULL, invoice_number TEXT NULL,
 				customer_name TEXT NOT NULL, customer_email TEXT NOT NULL, customer_company TEXT NULL, amount REAL NOT NULL,
 				currency TEXT NOT NULL, description TEXT NULL, payment_provider TEXT NOT NULL, payment_invoice_id TEXT NOT NULL UNIQUE,
 				payment_status TEXT NOT NULL DEFAULT 'unpaid', payment_url TEXT NULL, ip TEXT NULL, user_agent TEXT NULL,
-				created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP )"
+				created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP )",
 		);
+		foreach ( $sql as $q ) {
+			$this->pdo->exec( str_replace( 'IF NOT EXISTS wp_', 'IF NOT EXISTS ' . $prefix, $q ) );
+		}
 	}
 	public function get_charset_collate() {
 		return '';
@@ -544,6 +586,7 @@ class T_Wpdb {
 	}
 	private function run( $sql ) {
 		$this->last_error = '';
+		++$this->t_queries;
 		// MySQL's INSERT IGNORE.
 		$sql = preg_replace( '/^INSERT IGNORE INTO/', 'INSERT OR IGNORE INTO', $sql );
 		// MySQL's LIKE '...\\_...' escapes; SQLite needs an ESCAPE clause.
@@ -695,8 +738,17 @@ function t_invoice( $id, $status, $amount, $currency = 'EUR' ) {
 	t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/invoices/' . $id, t_resp( 200, array( 'id' => $id, 'status' => $status, 'amount' => 1, 'invoiceAmount' => $amount, 'currency' => $currency ) ) );
 }
 
-/** POST /payment/create as a visitor would. */
+/**
+ * POST /payment/create as a visitor would. With bbf_product_ids and no bbf_product_keys, the keys the
+ * form page prints for those indexes (as the page's script sends them) are added.
+ */
 function t_create( array $params ) {
+	if ( isset( $params['bbf_product_ids'] ) && is_array( $params['bbf_product_ids'] ) && ! array_key_exists( 'bbf_product_keys', $params ) ) {
+		$saved                        = $GLOBALS['t_meta'][ (int) ( $params['form_id'] ?? 0 ) ]['_coinsnapbbf_products'] ?? array();
+		$params['bbf_product_keys'] = array_map( function ( $i ) use ( $saved ) {
+			return is_scalar( $i ) && isset( $saved[ (int) $i ] ) && is_array( $saved[ (int) $i ] ) ? \CoinsnapBBF\Services\CoinsnapBBF_Services_Payment_Service::product_key( $saved[ (int) $i ] ) : 'x';
+		}, $params['bbf_product_ids'] );
+	}
 	$route = $GLOBALS['t_routes']['coinsnapbbf/v1/payment/create'];
 	return call_user_func( $route['callback'], new WP_REST_Request( '', array(), $params ) );
 }

@@ -1,0 +1,8 @@
+# Left out of release archives (git archive, GitHub zip downloads). Nothing in the plugin reads these at
+# runtime; vendor/ stays in, since the plugin loads the bundled core from it.
+/tests              export-ignore
+/docker-evidence    export-ignore
+/composer.json      export-ignore
+/composer.lock      export-ignore
+/.gitattributes     export-ignore
+/.distignore        export-ignore
