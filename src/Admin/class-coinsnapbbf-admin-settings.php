@@ -34,6 +34,7 @@ class CoinsnapBBF_Admin_Settings {
 		add_action( 'admin_init', function () {
 			SettingsPage::register_for( ProviderFactory::make_instance() );
 		} );
+		CoinsnapBBF_Admin_Discount::register();
 	}
 
 	/**
@@ -55,5 +56,7 @@ class CoinsnapBBF_Admin_Settings {
 			wp_die( esc_html__( 'Insufficient permissions.', 'coinsnap-bitcoin-booking-form' ) );
 		}
 		SettingsPage::render_page_for( ProviderFactory::make_instance() );
+		// The core's settings form has no hook inside it, so the discount has its own form below it.
+		CoinsnapBBF_Admin_Discount::render();
 	}
 }

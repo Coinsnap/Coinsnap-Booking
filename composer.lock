@@ -1,0 +1,49 @@
+{
+    "_readme": [
+        "This file locks the dependencies of your project to a known state",
+        "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+        "This file is @generated automatically"
+    ],
+    "content-hash": "15e5d824ba778a7f69cd7b7afb6aac7e",
+    "packages": [
+        {
+            "name": "coinsnap/coinsnap-core",
+            "version": "1.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/Coinsnap/coinsnap-core.git",
+                "reference": "3279aa26b7109198fa03c7d3e52646db01c1a058"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/Coinsnap/coinsnap-core/zipball/3279aa26b7109198fa03c7d3e52646db01c1a058",
+                "reference": "3279aa26b7109198fa03c7d3e52646db01c1a058",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=7.4"
+            },
+            "type": "library",
+            "license": [
+                "GPL-2.0-or-later"
+            ],
+            "description": "Shared payment infrastructure for Coinsnap WordPress plugins.",
+            "support": {
+                "source": "https://github.com/Coinsnap/coinsnap-core/tree/1.2.0",
+                "issues": "https://github.com/Coinsnap/coinsnap-core/issues"
+            },
+            "time": "2026-12-03T12:09:16+00:00"
+        }
+    ],
+    "packages-dev": [],
+    "aliases": [],
+    "minimum-stability": "stable",
+    "stability-flags": {},
+    "prefer-stable": false,
+    "prefer-lowest": false,
+    "platform": {
+        "php": ">=7.4"
+    },
+    "platform-dev": {},
+    "plugin-api-version": "2.9.0"
+}

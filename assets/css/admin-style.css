@@ -56,3 +56,100 @@
 .coinsnapConnectionStatus {
 	display: none;
 }
+
+/* =============================================
+   Carried over from the locally edited core copy (coinsnap-core 1.0.0 + "add discount").
+   The core is now an unmodified Composer package; these rules load after its admin.css.
+   ============================================= */
+
+/* Number inputs look like the other fields; all fields size the same way. */
+.csc-field-row input[type="text"],
+.csc-field-row input[type="url"],
+.csc-field-row input[type="password"],
+.csc-field-row input[type="number"],
+.csc-field-row select {
+	box-sizing: border-box;
+	min-height: 0;
+	height: auto;
+}
+
+.csc-field-row input[type="number"] {
+	width: 100%;
+	max-width: 100%;
+	padding: 10px 12px;
+	font-size: 14px;
+	line-height: 1.5;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	background: #fff;
+	color: #2c3338;
+	transition: border-color 0.15s ease, box-shadow 0.15s ease;
+	-webkit-appearance: none;
+	appearance: none;
+	-moz-appearance: textfield;
+}
+
+.csc-field-row input[type="number"]:focus {
+	border-color: #2271b1;
+	box-shadow: 0 0 0 1px #2271b1;
+	outline: none;
+}
+
+/* No native spinners on number inputs, so they match text inputs. */
+.csc-field-row input[type="number"]::-webkit-outer-spin-button,
+.csc-field-row input[type="number"]::-webkit-inner-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
+}
+
+.csc-card--compact .csc-field-row input[type="number"] {
+	max-width: 240px;
+}
+
+/* Bitcoin Discount card (own form below the core settings page). */
+.coinsnapbbf-discount-settings {
+	margin-top: 0;
+}
+
+.csc-discount-toggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+}
+
+.csc-discount-fields--hidden {
+	display: none;
+}
+
+#csc-discount-fields {
+	display: block;
+}
+
+#csc-discount-fields.csc-discount-fields--hidden {
+	display: none;
+}
+
+.csc-field-row .csc-discount-select,
+.csc-field-row .csc-discount-value-input {
+	max-width: 240px;
+}
+
+.csc-discount-inline {
+	display: flex;
+	gap: 24px;
+	flex-wrap: wrap;
+}
+
+.csc-discount-inline__col {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.csc-discount-inline__col label {
+	font-size: 13px;
+	font-weight: 600;
+	color: #1d2327;
+	line-height: 1.4;
+}

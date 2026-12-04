@@ -44,7 +44,7 @@ class CoinsnapBBF_Util_Provider_Factory {
 				'log_dir_name'             => 'coinsnapbbf-logs',
 				'log_file_name'            => 'coinsnapbbf.log',
 				'menu_slug'                => CoinsnapBBF_Constants::MENU_SLUG,
-				'plugin_icon_url'          => COINSNAP_CORE_PLUGIN_URL . 'assets/img/coinsnap-icon.svg',
+				'plugin_icon_url'          => self::core_icon_url(),
 				'btcpay_callback_endpoint' => 'coinsnapbbf-btcpay-callback',
 				'btcpay_app_name'          => 'CoinsnapBitcoinBookingForm',
 				'help_links'               => array(
@@ -54,6 +54,16 @@ class CoinsnapBBF_Util_Provider_Factory {
 				),
 			)
 		);
+	}
+
+	/**
+	 * Coinsnap icon of the running core copy ('' when its URL is unknown).
+	 *
+	 * @return string
+	 */
+	private static function core_icon_url(): string {
+		$url = coinsnapbbf_core_assets()['url'];
+		return '' === $url ? '' : $url . 'assets/img/coinsnap-icon.svg';
 	}
 
 	/**
