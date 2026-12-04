@@ -155,6 +155,7 @@ class CoinsnapBBF_Admin_Discount {
 											step="any"
 											class="csc-discount-value-input"
 										/>
+										<p class="description"><?php esc_html_e( 'A fixed amount is taken off in each form\'s own currency (5 means 5 EUR on a EUR form, 5 SATS on a SATS form). A discount that is not smaller than the booking total is not applied.', 'coinsnap-bitcoin-booking-form' ); ?></p>
 									</div>
 								</div>
 							</div>

@@ -22,12 +22,18 @@ if ( ! defined( 'ABSPATH' ) ) {
  * shown price, the charged price and the recorded amount are the same.
  *
  * assets/js/booking-form.js mirrors charge_amount() to show the price while the visitor picks
- * products; the server's figure (returned when the invoice is created) replaces it before payment.
+ * products. It gets every price and the discount as integers from the server (data-minor,
+ * discount_units()) and only adds and applies the same integer formula; the server's figure
+ * (returned when the invoice is created) replaces it before payment.
  */
 class CoinsnapBBF_Util_Pricing {
 
-	/** Largest amount in minor units accepted (keeps integer arithmetic exact). */
-	private const MAX_MINOR = 1000000000000000;
+	/**
+	 * Largest amount in minor units accepted (10^11: 1,000,000,000.00 EUR or 1,000 BTC). Keeps every
+	 * product of an amount and a discount in basis points below 2^53, so PHP and JavaScript compute
+	 * the same integers.
+	 */
+	private const MAX_MINOR = 100000000000;
 
 	/**
 	 * The currency a form charges in: its saved currency if supported, else USD (what the invoice
@@ -61,25 +67,67 @@ class CoinsnapBBF_Util_Pricing {
 	}
 
 	/**
-	 * A price in minor units of the currency, rounded half up; null if it is not a finite number >= 0.
+	 * A number as a plain decimal string ("1.005", "0.0000123"), or null if it is not a finite number >= 0.
+	 *
+	 * Strings that are already plain decimals are used as they are. Other numbers are written with
+	 * sprintf( '%.10F' ), which gives the same digits on every PHP version (round() does not: PHP 8.4
+	 * changed how it rounds values such as 1.005).
+	 *
+	 * @param mixed $value Price or discount value.
+	 * @return string|null
+	 */
+	private static function decimal_string( $value ): ?string {
+		if ( is_string( $value ) ) {
+			$value = trim( $value );
+			if ( preg_match( '/^\d+(\.\d+)?$/', $value ) ) {
+				return $value;
+			}
+			if ( ! is_numeric( $value ) ) {
+				return null;
+			}
+			$value = (float) $value;
+		}
+		if ( is_int( $value ) ) {
+			return $value >= 0 ? (string) $value : null;
+		}
+		if ( ! is_float( $value ) || ! is_finite( $value ) || $value < 0 ) {
+			return null;
+		}
+		return sprintf( '%.10F', $value );
+	}
+
+	/**
+	 * A plain decimal string in units of 10^-$decimals, rounded half up on its digits; null if too large.
+	 *
+	 * @param string $decimal  Plain decimal string.
+	 * @param int    $decimals Decimals to keep.
+	 * @return int|null
+	 */
+	private static function scale( string $decimal, int $decimals ): ?int {
+		$parts    = explode( '.', $decimal, 2 );
+		$whole    = ltrim( $parts[0], '0' );
+		$fraction = str_pad( $parts[1] ?? '', $decimals + 1, '0' );
+		if ( strlen( $whole ) > 15 ) {
+			return null;
+		}
+		$minor = (int) ( ( '' === $whole ? '0' : $whole ) . substr( $fraction, 0, $decimals ) );
+		if ( (int) $fraction[ $decimals ] >= 5 ) {
+			++$minor;
+		}
+		return $minor > self::MAX_MINOR ? null : $minor;
+	}
+
+	/**
+	 * A price in minor units of the currency, rounded half up on its decimal digits; null if it is not
+	 * a finite number >= 0 or too large. The same on every PHP version.
 	 *
 	 * @param mixed $price    Price as saved (string or number).
 	 * @param int   $decimals Decimals of the currency.
 	 * @return int|null
 	 */
 	public static function to_minor( $price, int $decimals ): ?int {
-		if ( ! is_int( $price ) && ! is_float( $price ) && ! ( is_string( $price ) && is_numeric( trim( $price ) ) ) ) {
-			return null;
-		}
-		$value = (float) $price;
-		if ( ! is_finite( $value ) || $value < 0 ) {
-			return null;
-		}
-		$minor = round( $value * ( 10 ** $decimals ) );
-		if ( $minor > self::MAX_MINOR ) {
-			return null;
-		}
-		return (int) $minor;
+		$decimal = self::decimal_string( $price );
+		return null === $decimal ? null : self::scale( $decimal, $decimals );
 	}
 
 	/**
@@ -98,12 +146,41 @@ class CoinsnapBBF_Util_Pricing {
 	}
 
 	/**
+	 * The discount as integers, for the server and for the page's display script:
+	 * type 'none', 'percentage' (bp: basis points, 1 % = 100, at most 10000) or 'fixed'
+	 * (off: minor units of the form's currency).
+	 *
+	 * @param array  $discount { enabled: bool, type: 'percentage'|'fixed', value: float }.
+	 * @param string $currency Form currency.
+	 * @return array{type: string, bp: int, off: int}
+	 */
+	public static function discount_units( array $discount, string $currency ): array {
+		$none = array( 'type' => 'none', 'bp' => 0, 'off' => 0 );
+		if ( empty( $discount['enabled'] ) ) {
+			return $none;
+		}
+		$decimal = self::decimal_string( $discount['value'] ?? 0 );
+		if ( null === $decimal ) {
+			return $none;
+		}
+		if ( 'fixed' === ( $discount['type'] ?? '' ) ) {
+			$off = self::scale( $decimal, self::decimals( $currency ) );
+			$off = null === $off ? self::MAX_MINOR + 1 : $off; // larger than any total: no discount (see below)
+			return $off > 0 ? array( 'type' => 'fixed', 'bp' => 0, 'off' => $off ) : $none;
+		}
+		$bp = self::scale( $decimal, 2 );
+		$bp = null === $bp ? 10000 : min( $bp, 10000 );
+		return $bp > 0 ? array( 'type' => 'percentage', 'bp' => $bp, 'off' => 0 ) : $none;
+	}
+
+	/**
 	 * The amount to charge for the selected products, as a decimal string, or null if none can be charged.
 	 *
-	 * The discount is applied to the total: a percentage (0 to 100) of it, rounded to the currency's
-	 * smallest unit, or a fixed amount in the form's currency. The result is never below one smallest
-	 * unit of the currency (0.01 EUR, 1 sat, 1 JPY, 0.00000001 BTC) and never negative. A total of
-	 * zero, or a price that is not a finite number >= 0, charges nothing (null).
+	 * The discount is applied to the total: a percentage of it (rounded half up to the currency's
+	 * smallest unit), or a fixed amount in the form's own currency. A discount that is not smaller
+	 * than the total is not applied: the full price is charged. A total of zero, or a price that is
+	 * not a finite number >= 0, charges nothing (null). Integer arithmetic only, so the result is the
+	 * same on every PHP version and in the page's script.
 	 *
 	 * @param array  $prices   Saved prices of the selected products (server data, never the browser's).
 	 * @param string $currency Form currency.
@@ -151,18 +228,15 @@ class CoinsnapBBF_Util_Pricing {
 			return null;
 		}
 
-		$value = (float) ( $discount['value'] ?? 0 );
-		if ( empty( $discount['enabled'] ) || ! is_finite( $value ) || $value <= 0 ) {
-			return $total;
-		}
-
-		if ( 'fixed' === ( $discount['type'] ?? '' ) ) {
-			$off = self::to_minor( $value, $decimals );
-			$off = null === $off ? $total : $off; // Larger than any price: the minimum applies.
+		$units = self::discount_units( $discount, $currency );
+		if ( 'percentage' === $units['type'] ) {
+			$off = intdiv( $total * $units['bp'] + 5000, 10000 );
+		} elseif ( 'fixed' === $units['type'] ) {
+			$off = $units['off'];
 		} else {
-			$off = (int) round( $total * min( $value, 100.0 ) / 100 );
+			$off = 0;
 		}
 
-		return max( 1, $total - $off );
+		return ( $off > 0 && $off < $total ) ? $total - $off : $total;
 	}
 }

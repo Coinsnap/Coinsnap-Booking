@@ -55,6 +55,11 @@ class CoinsnapBBF_Admin_Settings {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'Insufficient permissions.', 'coinsnap-bitcoin-booking-form' ) );
 		}
+		// Register the webhook if none is stored yet (e.g. after BTCPay "Generate API key"), then show
+		// any refusal from that or from the last settings save (options.php keeps them for this page
+		// load). The page is a top-level menu page, where WordPress does not print them by itself.
+		\CoinsnapBBF\CoinsnapBBF_Plugin::instance()->ensure_webhook_on_settings_page();
+		settings_errors( \CoinsnapBBF\CoinsnapBBF_Constants::OPTION_KEY );
 		SettingsPage::render_page_for( ProviderFactory::make_instance() );
 		// The core's settings form has no hook inside it, so the discount has its own form below it.
 		CoinsnapBBF_Admin_Discount::render();

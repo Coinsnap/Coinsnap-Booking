@@ -30,6 +30,23 @@ if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $coinsnapbbf_payment
 	}
 }
 
+// Rate-limit slots (CoinsnapBBF_Util_Rate_Limit), not autoloaded options of this plugin only.
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall.
+$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( 'coinsnapbbf_rl_' ) . '%' ) );
+
+// The plugin's log directory (written by the core logger under this plugin's own directory name).
+$coinsnapbbf_uploads = wp_upload_dir( null, false );
+$coinsnapbbf_log_dir = rtrim( (string) ( $coinsnapbbf_uploads['basedir'] ?? '' ), '/' ) . '/coinsnapbbf-logs';
+if ( '' !== (string) ( $coinsnapbbf_uploads['basedir'] ?? '' ) && is_dir( $coinsnapbbf_log_dir ) ) {
+	foreach ( (array) scandir( $coinsnapbbf_log_dir ) as $coinsnapbbf_file ) {
+		$coinsnapbbf_path = $coinsnapbbf_log_dir . '/' . $coinsnapbbf_file;
+		if ( is_file( $coinsnapbbf_path ) ) {
+			wp_delete_file( $coinsnapbbf_path );
+		}
+	}
+	@rmdir( $coinsnapbbf_log_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- empty plugin directory.
+}
+
 // Drop the bookings table and the payments table.
 $coinsnapbbf_tables = array(
 	$wpdb->prefix . 'coinsnapbbf_bookings',

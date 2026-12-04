@@ -47,34 +47,34 @@
 
 	/**
 	 * Display only: mirrors CoinsnapBBF_Util_Pricing::charge_amount() (PHP), which decides the amount.
-	 * Returns { regular, charged } in minor units, or null when nothing can be charged.
+	 * Every input is an integer the server computed (prices in minor units, discount in basis points or
+	 * minor units), so the result is the same integer PHP computes. Returns { regular, charged } in
+	 * minor units, or null when nothing can be charged.
 	 *
-	 * @param {number[]} prices
-	 * @param {number}   decimals
-	 * @param {Object}   discount { enabled, type, value }
+	 * @param {number[]} minors   Prices of the ticked products, in minor units.
+	 * @param {Object}   discount { type: 'none'|'percentage'|'fixed', bp, off }
 	 * @returns {?{regular: number, charged: number}}
 	 */
-	function chargeMinor( prices, decimals, discount ) {
-		var unit  = Math.pow( 10, decimals );
+	function chargeMinor( minors, discount ) {
 		var total = 0;
-		for ( var i = 0; i < prices.length; i++ ) {
-			var p = parseFloat( prices[ i ] );
-			if ( ! isFinite( p ) || p < 0 ) {
+		for ( var i = 0; i < minors.length; i++ ) {
+			var m = parseInt( minors[ i ], 10 );
+			if ( isNaN( m ) || m < 0 ) {
 				return null;
 			}
-			total += Math.round( p * unit );
+			total += m;
 		}
 		if ( total <= 0 ) {
 			return null;
 		}
-		var value = parseFloat( discount.value );
-		if ( ! discount.enabled || ! isFinite( value ) || value <= 0 ) {
-			return { regular: total, charged: total };
+		var off = 0;
+		if ( discount.type === 'percentage' ) {
+			off = Math.floor( ( total * ( parseInt( discount.bp, 10 ) || 0 ) + 5000 ) / 10000 );
+		} else if ( discount.type === 'fixed' ) {
+			off = parseInt( discount.off, 10 ) || 0;
 		}
-		var off = discount.type === 'fixed'
-			? Math.round( value * unit )
-			: Math.round( total * Math.min( value, 100 ) / 100 );
-		return { regular: total, charged: Math.max( 1, total - off ) };
+		// A discount that is not smaller than the total is not applied (same rule as PHP).
+		return { regular: total, charged: ( off > 0 && off < total ) ? total - off : total };
 	}
 
 	/**
@@ -83,19 +83,19 @@
 	 * @param {jQuery} $wrap  The .coinsnapbbf-form-wrap element.
 	 */
 	function recalcTotal( $wrap ) {
-		var prices = [];
+		var minors = [];
 		$wrap.find( '.coinsnapbbf-product-control:checked' ).each( function () {
-			prices.push( $( this ).data( 'price' ) );
+			minors.push( $( this ).data( 'minor' ) );
 		} );
 
 		var currency = $wrap.data( 'currency' ) || '';
 		var decimals = decimalsOf( $wrap );
 		var discount = {
-			enabled: $wrap.data( 'discount-enabled' ) === 1,
-			type: $wrap.data( 'discount-type' ),
-			value: $wrap.data( 'discount-value' )
+			type: String( $wrap.data( 'discount-type' ) || 'none' ),
+			bp: $wrap.data( 'discount-bp' ),
+			off: $wrap.data( 'discount-off' )
 		};
-		var amounts = chargeMinor( prices, decimals, discount );
+		var amounts = chargeMinor( minors, discount );
 		var regular = amounts ? amounts.regular : 0;
 
 		$wrap.find( '.coinsnapbbf-total-value' ).text( formatMinor( regular, decimals ) + ' ' + currency );
@@ -105,7 +105,7 @@
 
 		// Bitcoin Discount box: regular price and the price that will be charged.
 		var $discountBox = $wrap.find( '.coinsnapbbf-discount-box' );
-		if ( $discountBox.length && discount.enabled ) {
+		if ( $discountBox.length && $wrap.data( 'discount-enabled' ) === 1 ) {
 			if ( amounts ) {
 				$discountBox.find( '.coinsnapbbf-discount-regular-price' ).text( formatMinor( amounts.regular, decimals ) + ' ' + currency );
 				$discountBox.find( '.coinsnapbbf-discount-btc-price' ).text( formatMinor( amounts.charged, decimals ) + ' ' + currency );
@@ -278,10 +278,10 @@
 		var nonce    = $wrap.data( 'nonce' );
 		var formId   = $wrap.data( 'form-id' );
 
-		// Collect selected product prices.
+		// Collect the selected products by their index in the saved form (the server looks up name and price).
 		var products = [];
 		$wrap.find( '.coinsnapbbf-product-control:checked' ).each( function () {
-			products.push( parseFloat( $( this ).data( 'price' ) ) || 0 );
+			products.push( parseInt( $( this ).val(), 10 ) );
 		} );
 
 		// Client-side validation.
@@ -317,7 +317,7 @@
 				bbf_email   : email,
 				bbf_notes   : $.trim( $form.find( '[name="bbf_notes"]' ).val() ),
 				bbf_website : $form.find( '[name="bbf_website"]' ).val(), // honeypot
-				bbf_products: products,
+				bbf_product_ids: products,
 			} ),
 		} )
 		.done( function ( response ) {

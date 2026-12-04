@@ -20,6 +20,7 @@ use CoinsnapBBF\Admin\CoinsnapBBF_Admin_Settings;
 use CoinsnapBBF\DB\CoinsnapBBF_DB_Manager;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing as Pricing;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory as ProviderFactory;
+use CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit;
 use CoinsnapCore\CoinsnapConstants;
 use CoinsnapCore\Database\PaymentTable;
 use CoinsnapCore\Webhook\InvoiceCheck;
@@ -68,7 +69,8 @@ class CoinsnapBBF_Services_Payment_Service {
 		// ── 1. Validate the form post exists ─────────────────────────────────── //
 
 		$post = get_post( $form_id );
-		if ( ! $post || CoinsnapBBF_Constants::CPT_BOOKING_FORM !== $post->post_type ) {
+		// Only published forms take bookings (a draft, for example one a Contributor saved, does not).
+		if ( ! $post || CoinsnapBBF_Constants::CPT_BOOKING_FORM !== $post->post_type || 'publish' !== ( $post->post_status ?? '' ) ) {
 			return array(
 				'success' => false,
 				'message' => __( 'Invalid booking form ID.', 'coinsnap-bitcoin-booking-form' ),
@@ -106,59 +108,18 @@ class CoinsnapBBF_Services_Payment_Service {
 			$all_products = array();
 		}
 
-		// Build a price-keyed map of enabled products (price formatted to 8 dp as key).
-		// First match wins when two products share the same price.
-		$enabled_map   = array();
-		$enabled_count = 0;
-		foreach ( $all_products as $p ) {
-			if ( is_array( $p ) && '1' === ( $p['enabled'] ?? '0' ) && '' !== ( $p['fiat_price'] ?? '' ) ) {
-				++$enabled_count;
-				$pk = number_format( (float) $p['fiat_price'], 8, '.', '' );
-				if ( ! array_key_exists( $pk, $enabled_map ) ) {
-					$enabled_map[ $pk ] = $p;
-				}
-			}
-		}
-
-		// The browser sends the prices of the ticked products only to say WHICH products were picked
-		// (that is how the form has always identified them). Every one must be the saved price of an
-		// enabled product, and the amount is computed from the saved prices below, never from the request.
-		$submitted_prices = isset( $post_data['bbf_products'] ) && is_array( $post_data['bbf_products'] )
-			? array_values( $post_data['bbf_products'] )
-			: array();
-
-		if ( empty( $submitted_prices ) ) {
+		// The browser says WHICH products were ticked, by their index in the saved list
+		// (bbf_product_ids). Name and price always come from the saved form.
+		$selected = self::selected_products( $all_products, $post_data );
+		if ( is_string( $selected ) ) {
 			return array(
 				'success' => false,
-				'message' => __( 'Please select at least one product.', 'coinsnap-bitcoin-booking-form' ),
+				'message' => $selected,
 			);
 		}
-		// Each product can be ticked once, so there are never more selections than enabled products.
-		if ( count( $submitted_prices ) > $enabled_count ) {
-			return array(
-				'success' => false,
-				'message' => __( 'One or more selected products are invalid.', 'coinsnap-bitcoin-booking-form' ),
-			);
-		}
-
-		// Validate every submitted price and capture the matched product details.
 		$saved_prices      = array();
 		$selected_products = array();
-		foreach ( $submitted_prices as $raw_price ) {
-			if ( ! is_scalar( $raw_price ) || ! is_numeric( $raw_price ) ) {
-				return array(
-					'success' => false,
-					'message' => __( 'One or more selected products are invalid.', 'coinsnap-bitcoin-booking-form' ),
-				);
-			}
-			$pk = number_format( (float) $raw_price, 8, '.', '' );
-			if ( ! array_key_exists( $pk, $enabled_map ) ) {
-				return array(
-					'success' => false,
-					'message' => __( 'One or more selected products are invalid.', 'coinsnap-bitcoin-booking-form' ),
-				);
-			}
-			$matched             = $enabled_map[ $pk ];
+		foreach ( $selected as $matched ) {
 			$saved_prices[]      = $matched['fiat_price'];
 			$selected_products[] = array(
 				'article_number' => (string) ( $matched['article_number'] ?? '' ),
@@ -205,6 +166,17 @@ class CoinsnapBBF_Services_Payment_Service {
 		$settings      = CoinsnapBBF_Admin_Settings::get_settings();
 		$provider_name = (string) ( $settings['payment_provider'] ?? 'coinsnap' );
 
+		// Every check passed and the payment server is about to be asked: count this start for the
+		// visitor's address now, before the call, so parallel requests are counted too. Refused
+		// requests above cost nothing and count nothing.
+		if ( ! self::start_allowed() ) {
+			return array(
+				'success'     => false,
+				'message'     => __( 'Too many booking attempts. Please try again in a few minutes.', 'coinsnap-bitcoin-booking-form' ),
+				'http_status' => 429,
+			);
+		}
+
 		if ( 'btcpay' === $provider_name ) {
 			$result = self::create_btcpay_invoice(
 				$settings,
@@ -237,7 +209,7 @@ class CoinsnapBBF_Services_Payment_Service {
 			// What the payment server must report as paid for this invoice: exactly what was sent.
 			InvoiceCheck::record( $inst, (string) $result['invoice_id'], $amount, $currency );
 
-			CoinsnapBBF_DB_Manager::insert_booking(
+			$booking_ok = CoinsnapBBF_DB_Manager::insert_booking(
 				(string) $result['invoice_id'],
 				$form_id,
 				$name,
@@ -257,7 +229,7 @@ class CoinsnapBBF_Services_Payment_Service {
 			$description = implode( ', ', array_column( $selected_products, 'description' ) );
 
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom shared table, no WP abstraction available.
-			$wpdb->insert(
+			$payment_ok = (bool) $wpdb->insert(
 				$table_name,
 				array(
 					'source_id'          => $form_id,
@@ -275,6 +247,17 @@ class CoinsnapBBF_Services_Payment_Service {
 					'created_at'         => current_time( 'mysql' ),
 				)
 			);
+
+			// Without both rows the invoice could never be marked paid: do not send the visitor to it.
+			if ( ! $booking_ok || ! $payment_ok ) {
+				if ( $booking_ok ) {
+					CoinsnapBBF_DB_Manager::update_status( (string) $result['invoice_id'], 'cancelled' );
+				}
+				return array(
+					'success' => false,
+					'message' => __( 'Could not save the booking. Please try again later.', 'coinsnap-bitcoin-booking-form' ),
+				);
+			}
 		}
 
 		// Attach the redirect URL to the response so the JS modal can redirect after polling confirms payment,
@@ -289,6 +272,85 @@ class CoinsnapBBF_Services_Payment_Service {
 	}
 
 	// ── Private helpers ───────────────────────────────────────────────────────── //
+
+	/** Payment starts a visitor (address) may make per window; filter coinsnapbbf_create_rate_limit, 0 = off. */
+	private const START_LIMIT = 10;
+
+	/** Window of that limit, in seconds. */
+	private const START_WINDOW = 600;
+
+	/**
+	 * Count one payment start for the visitor's address (see CoinsnapBBF_Util_Rate_Limit).
+	 *
+	 * @return bool False when the limit for this window is reached.
+	 */
+	private static function start_allowed(): bool {
+		$limit = (int) apply_filters( 'coinsnapbbf_create_rate_limit', self::START_LIMIT );
+		return CoinsnapBBF_Util_Rate_Limit::claim( 'start|' . CoinsnapBBF_Util_Rate_Limit::client_address(), $limit, self::START_WINDOW );
+	}
+
+	/**
+	 * The enabled products the visitor ticked, from the saved list, or an error message.
+	 *
+	 * bbf_product_ids: indexes in the saved list; each must be an enabled product and appear once.
+	 * Pages cached before this version send bbf_products (prices) instead: a price is accepted only
+	 * when exactly one enabled product has it, so two products with the same price are never mixed up.
+	 *
+	 * @param array $all_products Saved _coinsnapbbf_products.
+	 * @param array $post_data    Request parameters.
+	 * @return array|string
+	 */
+	private static function selected_products( array $all_products, array $post_data ) {
+		$invalid = __( 'One or more selected products are invalid.', 'coinsnap-bitcoin-booking-form' );
+		$enabled = array();
+		foreach ( $all_products as $index => $p ) {
+			if ( is_array( $p ) && '1' === ( $p['enabled'] ?? '0' ) && '' !== ( $p['fiat_price'] ?? '' ) ) {
+				$enabled[ (int) $index ] = $p;
+			}
+		}
+
+		$ids    = isset( $post_data['bbf_product_ids'] ) && is_array( $post_data['bbf_product_ids'] ) ? array_values( $post_data['bbf_product_ids'] ) : null;
+		$prices = isset( $post_data['bbf_products'] ) && is_array( $post_data['bbf_products'] ) ? array_values( $post_data['bbf_products'] ) : null;
+		$picked = null !== $ids ? $ids : $prices;
+		if ( empty( $picked ) ) {
+			return __( 'Please select at least one product.', 'coinsnap-bitcoin-booking-form' );
+		}
+		if ( count( $picked ) > count( $enabled ) ) {
+			return $invalid;
+		}
+
+		$selected = array();
+		foreach ( $picked as $raw ) {
+			if ( ! is_scalar( $raw ) || ! is_numeric( $raw ) ) {
+				return $invalid;
+			}
+			if ( null !== $ids ) {
+				if ( ! is_int( $raw ) && ! ( is_string( $raw ) && ctype_digit( $raw ) ) ) {
+					return $invalid;
+				}
+				$index = (int) $raw;
+			} else {
+				$key     = number_format( (float) $raw, 8, '.', '' );
+				$matches = array_keys(
+					array_filter(
+						$enabled,
+						static function ( $p ) use ( $key ) {
+							return number_format( (float) $p['fiat_price'], 8, '.', '' ) === $key;
+						}
+					)
+				);
+				if ( 1 !== count( $matches ) ) {
+					return $invalid;
+				}
+				$index = $matches[0];
+			}
+			if ( ! isset( $enabled[ $index ] ) || isset( $selected[ $index ] ) ) {
+				return $invalid;
+			}
+			$selected[ $index ] = $enabled[ $index ];
+		}
+		return array_values( $selected );
+	}
 
 	/**
 	 * Create an invoice via the Coinsnap API.

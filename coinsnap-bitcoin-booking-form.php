@@ -109,6 +109,7 @@ spl_autoload_register(
 			'Util\\CoinsnapBBF_Util_Provider_Factory' => 'Util/class-coinsnapbbf-util-provider-factory',
 			'Util\\CoinsnapBBF_Util_Pricing'          => 'Util/class-coinsnapbbf-util-pricing',
 			'Util\\CoinsnapBBF_Util_Upgrade'          => 'Util/class-coinsnapbbf-util-upgrade',
+			'Util\\CoinsnapBBF_Util_Rate_Limit'       => 'Util/class-coinsnapbbf-util-rate-limit',
 
 			// DB classes.
 			'DB\\CoinsnapBBF_DB_Manager' => 'DB/class-coinsnapbbf-db-manager',

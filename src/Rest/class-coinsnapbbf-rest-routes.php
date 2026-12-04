@@ -13,6 +13,7 @@ use CoinsnapBBF\CoinsnapBBF_Constants;
 use CoinsnapBBF\Services\CoinsnapBBF_Services_Payment_Service;
 use CoinsnapBBF\Services\CoinsnapBBF_Services_Webhook_Handler;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory;
+use CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit;
 use CoinsnapCore\Database\PaymentTable;
 use CoinsnapCore\Rest\WebhookHelper;
 
@@ -25,14 +26,14 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class CoinsnapBBF_Rest_Routes {
 
-	/** Invoices a visitor (IP address) may start per window; filter coinsnapbbf_create_rate_limit, 0 = off. */
-	private const CREATE_LIMIT = 10;
-
-	/** Window of that limit, in seconds. */
-	private const CREATE_WINDOW = 600;
-
 	/** The status poll asks the payment server about one invoice at most this often (seconds). */
 	private const POLL_API_INTERVAL = 5;
+
+	/** ...only for invoices younger than this (seconds); older ones are left to the webhook. */
+	private const POLL_MAX_AGE = 2 * DAY_IN_SECONDS;
+
+	/** ...and at most this many times per minute for the whole site (filter coinsnapbbf_poll_api_limit, 0 = off). */
+	private const POLL_SITE_LIMIT = 120;
 
 	/**
 	 * Register all REST routes.
@@ -41,7 +42,7 @@ class CoinsnapBBF_Rest_Routes {
 	 */
 	public static function register(): void {
 		// POST: create payment invoice. Public on purpose (visitors book without an account); the price
-		// comes from the form's saved data, and starts are limited per IP address.
+		// comes from the form's saved data, and valid starts are limited per visitor address.
 		register_rest_route(
 			CoinsnapBBF_Constants::REST_NAMESPACE,
 			CoinsnapBBF_Constants::REST_ROUTE_PAYMENT_CREATE,
@@ -142,16 +143,6 @@ class CoinsnapBBF_Rest_Routes {
 			return new \WP_REST_Response( array( 'success' => true ), 200 );
 		}
 
-		if ( ! self::create_allowed() ) {
-			return new \WP_REST_Response(
-				array(
-					'success' => false,
-					'message' => __( 'Too many booking attempts. Please try again in a few minutes.', 'coinsnap-bitcoin-booking-form' ),
-				),
-				429
-			);
-		}
-
 		$form_id   = absint( $request->get_param( 'form_id' ) );
 		$post_data = $request->get_params();
 
@@ -160,26 +151,12 @@ class CoinsnapBBF_Rest_Routes {
 
 		$result = CoinsnapBBF_Services_Payment_Service::create_invoice( $form_id, $post_data );
 
-		return new \WP_REST_Response( $result, $result['success'] ? 200 : 400 );
-	}
+		// Starts are limited per visitor address in the payment service, counted only for requests
+		// that passed validation and are about to ask the payment server (429 when the limit is reached).
+		$status = $result['success'] ? 200 : (int) ( $result['http_status'] ?? 400 );
+		unset( $result['http_status'] );
 
-	/**
-	 * Count one invoice start for the visitor's IP address; false once the limit is reached.
-	 *
-	 * Only a hash of the address is kept, in a transient that expires with the window.
-	 *
-	 * @return bool
-	 */
-	private static function create_allowed(): bool {
-		$limit = (int) apply_filters( 'coinsnapbbf_create_rate_limit', self::CREATE_LIMIT );
-		if ( $limit <= 0 ) {
-			return true;
-		}
-		$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : '';
-		$key   = 'coinsnapbbf_rl_' . md5( wp_salt( 'nonce' ) . '|' . $ip . '|' . (string) intdiv( time(), self::CREATE_WINDOW ) );
-		$count = (int) get_transient( $key ) + 1;
-		set_transient( $key, $count, self::CREATE_WINDOW );
-		return $count <= $limit;
+		return new \WP_REST_Response( $result, $status );
 	}
 
 	/**
@@ -208,7 +185,7 @@ class CoinsnapBBF_Rest_Routes {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- must be current; a cached "unpaid" would ask the API again.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT payment_status, payment_provider FROM %i WHERE payment_invoice_id = %s',
+				'SELECT payment_status, payment_provider, created_at FROM %i WHERE payment_invoice_id = %s',
 				$table_name,
 				$invoice_id
 			),
@@ -225,11 +202,22 @@ class CoinsnapBBF_Rest_Routes {
 			return $not_paid;
 		}
 
+		// Old invoices are not asked about any more (they have long expired; a late payment still
+		// arrives by webhook), and the whole site asks at most POLL_SITE_LIMIT times a minute.
+		$created = strtotime( (string) ( $row['created_at'] ?? '' ) . ' UTC' );
+		$now     = strtotime( (string) current_time( 'mysql' ) . ' UTC' );
+		if ( false === $created || false === $now || $now - $created > self::POLL_MAX_AGE ) {
+			return $not_paid;
+		}
+
 		$throttle = 'coinsnapbbf_poll_' . md5( $invoice_id );
 		if ( false !== get_transient( $throttle ) ) {
 			return $not_paid;
 		}
 		set_transient( $throttle, 1, self::POLL_API_INTERVAL );
+		if ( ! CoinsnapBBF_Util_Rate_Limit::claim( 'poll', (int) apply_filters( 'coinsnapbbf_poll_api_limit', self::POLL_SITE_LIMIT ), MINUTE_IN_SECONDS ) ) {
+			return $not_paid;
+		}
 
 		try {
 			$provider   = \CoinsnapCore\Util\ProviderFactory::create( $inst, 'btcpay' === $row['payment_provider'] ? 'btcpay' : 'coinsnap' );
