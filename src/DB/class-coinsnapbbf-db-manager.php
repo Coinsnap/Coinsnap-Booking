@@ -57,9 +57,10 @@ class CoinsnapBBF_DB_Manager {
 	 * Create or upgrade the bookings table.
 	 * Called on plugin activation via register_activation_hook().
 	 *
+	 * @param bool $store_version False when the caller stores the schema version itself, after its own steps.
 	 * @return void
 	 */
-	public static function install(): void {
+	public static function install( bool $store_version = true ): void {
 		global $wpdb;
 
 		$table           = self::table_name();
@@ -90,7 +91,9 @@ class CoinsnapBBF_DB_Manager {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		dbDelta( $sql );
 
-		update_option( self::SCHEMA_OPTION_KEY, self::SCHEMA_VERSION );
+		if ( $store_version ) {
+			update_option( self::SCHEMA_OPTION_KEY, self::SCHEMA_VERSION );
+		}
 	}
 
 	/**
@@ -105,12 +108,18 @@ class CoinsnapBBF_DB_Manager {
 		if ( $stored >= self::SCHEMA_VERSION ) {
 			return;
 		}
-		self::install();
+		// The version is stored last: a request that dies half-way, or a database that refused the new
+		// column, leaves the old version in place and the next request runs the whole step again.
+		self::install( false );
 		if ( $stored > 0 && $stored < 3 ) {
 			global $wpdb;
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- one-time migration.
-			$wpdb->query( $wpdb->prepare( "UPDATE %i SET merchant_mailed = 1 WHERE status = 'settled'", self::table_name() ) );
+			$marked = $wpdb->query( $wpdb->prepare( "UPDATE %i SET merchant_mailed = 1 WHERE status = 'settled'", self::table_name() ) );
+			if ( false === $marked ) {
+				return;
+			}
 		}
+		update_option( self::SCHEMA_OPTION_KEY, self::SCHEMA_VERSION );
 	}
 
 	/**

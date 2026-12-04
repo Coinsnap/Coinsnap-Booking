@@ -259,6 +259,23 @@ t_ok( "payment row 'expired' (old handler) is 'failed'", 'failed' === $db->t_pay
 t_ok( 'the bookings table schema was updated (dbDelta ran)', ! empty( $GLOBALS['t_dbdelta'] ) );
 t_ok( 'schema 3: bookings settled before the update are marked as mailed, pending ones are not', '1' === (string) $db->t_booking( 'OLD3' )['merchant_mailed'] && '0' === (string) $db->t_booking( 'OLD1' )['merchant_mailed'] && 3 === (int) get_option( 'coinsnapbbf_db_version' ) );
 
+// The schema version is stored last: a failed marking step leaves the old version, the next request retries.
+update_option( 'coinsnapbbf_db_version', 2 );
+$t_real_db       = $GLOBALS['wpdb'];
+$GLOBALS['wpdb'] = new class( $t_real_db ) {
+	private $real;
+	public $prefix;
+	public function __construct( $real ) { $this->real = $real; $this->prefix = $real->prefix; }
+	public function query( $sql ) { return false; }
+	public function __call( $name, $args ) { return $this->real->$name( ...$args ); }
+	public function __get( $name ) { return $this->real->$name; }
+};
+\CoinsnapBBF\DB\CoinsnapBBF_DB_Manager::maybe_upgrade();
+t_ok( 'schema 3: when marking the old settled bookings fails, the schema version is not stored', 2 === (int) get_option( 'coinsnapbbf_db_version' ) );
+$GLOBALS['wpdb'] = $t_real_db;
+\CoinsnapBBF\DB\CoinsnapBBF_DB_Manager::maybe_upgrade();
+t_ok( 'schema 3: the next request runs the step again and stores the version', 3 === (int) get_option( 'coinsnapbbf_db_version' ) && '1' === (string) $db->t_booking( 'OLD3' )['merchant_mailed'] && '0' === (string) $db->t_booking( 'OLD1' )['merchant_mailed'] );
+
 // The back-filled pending booking can still be paid, once.
 t_invoice( 'OLD1', 'Settled', 15.5 );
 t_ok( 'webhook for the back-filled booking: 200', 200 === t_deliver( t_webhook( 'OLD1' ) ) );
