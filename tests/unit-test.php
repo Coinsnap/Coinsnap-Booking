@@ -14,6 +14,10 @@
  * @package coinsnap-bitcoin-booking-form
  */
 
+if ( PHP_SAPI !== 'cli' ) {
+	exit; // Test file: command line only.
+}
+
 $t_gate_off = in_array( '--gate-off', array_slice( $argv, 1 ), true );
 if ( $t_gate_off ) {
 	$GLOBALS['t_old_core'] = true;
@@ -123,10 +127,24 @@ $cases = array(
 	array( array( '0.001' ), 'BTC', $fix( 0.0001 ), '0.00090000' ),
 	array( array( '1234567.891' ), 'EUR', $off, '1234567.89' ),
 	// bounds
-	array( array( '15.5' ), 'EUR', $fix( 100 ), '0.01' ),
-	array( array( '15.5' ), 'EUR', $pct( 100 ), '0.01' ),
-	array( array( '15.5' ), 'EUR', $pct( 150 ), '0.01' ),
-	array( array( '100' ), 'SATS', $fix( 1e30 ), '1' ),
+	// a discount that is not smaller than the total is not applied: full price
+	array( array( '15.5' ), 'EUR', $fix( 100 ), '15.50' ),
+	array( array( '15.5' ), 'EUR', $fix( 15.5 ), '15.50' ),
+	array( array( '15.5' ), 'EUR', $fix( 15.49 ), '0.01' ),
+	array( array( '15.5' ), 'EUR', $pct( 100 ), '15.50' ),
+	array( array( '15.5' ), 'EUR', $pct( 150 ), '15.50' ),
+	array( array( '100' ), 'SATS', $fix( 1e30 ), '100' ),
+	array( array( '0.001' ), 'BTC', $fix( 5 ), '0.00100000' ),
+	array( array( '3' ), 'EUR', $fix( 5 ), '3.00' ),
+	// prices with more decimals than the currency: half up on the decimal digits, the same on every PHP version
+	array( array( '1.005' ), 'EUR', $off, '1.01' ),
+	array( array( 1.005 ), 'EUR', $off, '1.01' ),
+	array( array( '0.285' ), 'EUR', $off, '0.29' ),
+	array( array( 0.285 ), 'EUR', $off, '0.29' ),
+	array( array( '1.005', '1.005' ), 'EUR', $off, '2.02' ),
+	array( array( '2.675' ), 'USD', $pct( 10 ), '2.41' ),
+	array( array( '1.0E-5' ), 'BTC', $off, '0.00001000' ),
+	array( array( '999.5' ), 'JPY', $off, '1000' ),
 	array( array( '15.5' ), 'EUR', $pct( -10 ), '15.50' ),
 	array( array( '15.5' ), 'EUR', $pct( NAN ), '15.50' ),
 	array( array( '15.5' ), 'EUR', $pct( INF ), '15.50' ),
@@ -146,7 +164,9 @@ foreach ( $cases as $c ) {
 	$label = ( $c[2]['type'] ?? '-' ) . ' ' . var_export( $c[2]['value'] ?? 0, true ) . ( isset( $c[2]['enabled'] ) && ! $c[2]['enabled'] ? ' (off)' : '' );
 	t_ok( sprintf( 'charge_amount(%s, %s, %s) = %s (got %s)', str_replace( array( 'INF', 'NAN' ), 'nonfinite', (string) json_encode( $c[0], JSON_PARTIAL_OUTPUT_ON_ERROR ) ), $c[1], $label, var_export( $c[3], true ), var_export( $got, true ) ), $c[3] === $got );
 }
-t_ok( 'a result is never negative or zero', '0.01' === Pricing::charge_amount( array( '0.01' ), 'EUR', $fix( 5 ) ) );
+t_ok( 'a result is never negative or zero (discount larger than the total: full price)', '0.01' === Pricing::charge_amount( array( '0.01' ), 'EUR', $fix( 5 ) ) );
+t_ok( 'running on PHP ' . PHP_VERSION . ': 1.005 EUR is 101 minor units', 101 === Pricing::to_minor( 1.005, 2 ) && 101 === Pricing::to_minor( '1.005', 2 ) );
+t_ok( 'discount as integers for the page: 12.5 % = 1250 bp, fixed 2.5 EUR = 250, off = none', array( 'type' => 'percentage', 'bp' => 1250, 'off' => 0 ) === Pricing::discount_units( $pct( 12.5 ), 'EUR' ) && array( 'type' => 'fixed', 'bp' => 0, 'off' => 250 ) === Pricing::discount_units( $fix( 2.5 ), 'EUR' ) && 'none' === Pricing::discount_units( array( 'enabled' => false, 'type' => 'fixed', 'value' => 3 ), 'EUR' )['type'] );
 
 // The page mirrors the PHP function in assets/js/booking-form.js (display only): same results.
 $node = trim( (string) shell_exec( 'command -v node 2>/dev/null' ) );
@@ -162,9 +182,13 @@ if ( '' !== $node ) {
 			if ( is_float( $v ) && ! is_finite( $v ) ) {
 				continue; // not representable in JSON; the page gets a sanitized finite value
 			}
-			$table[] = array( 'prices' => $c[0], 'decimals' => Pricing::decimals( $c[1] ), 'discount' => array( 'enabled' => ! empty( $c[2]['enabled'] ), 'type' => $c[2]['type'] ?? '', 'value' => $v ), 'expected' => $c[3] );
+			// The page gets exactly what the shortcode prints: each price in minor units, the discount as integers.
+			$d       = Pricing::decimals( $c[1] );
+			$table[] = array( 'minors' => array_map( function ( $p ) use ( $d ) {
+				return Pricing::to_minor( $p, $d );
+			}, $c[0] ), 'decimals' => $d, 'discount' => Pricing::discount_units( $c[2], $c[1] ), 'expected' => $c[3] );
 		}
-		$script = $m[0] . "\nvar t=" . json_encode( $table ) . ";var bad=[];t.forEach(function(c){var r=chargeMinor(c.prices,c.decimals,c.discount);var u=Math.pow(10,c.decimals);var s=r?(c.decimals?(Math.floor(r.charged/u)+'.'+String(r.charged%u).padStart(c.decimals,'0')):String(r.charged)):null;if(s!==c.expected)bad.push(JSON.stringify(c)+' -> '+s);});console.log(bad.length?bad.join('\\n'):'OK '+t.length);";
+		$script = $m[0] . "\nvar t=" . json_encode( $table ) . ";var bad=[];t.forEach(function(c){var r=chargeMinor(c.minors,c.discount);var u=Math.pow(10,c.decimals);var s=r?(c.decimals?(Math.floor(r.charged/u)+'.'+String(r.charged%u).padStart(c.decimals,'0')):String(r.charged)):null;if(s!==c.expected)bad.push(JSON.stringify(c)+' -> '+s);});console.log(bad.length?bad.join('\\n'):'OK '+t.length);";
 		$tmp    = tempnam( sys_get_temp_dir(), 'bbfjs' );
 		file_put_contents( $tmp, $script );
 		$out = trim( (string) shell_exec( escapeshellarg( $node ) . ' ' . escapeshellarg( $tmp ) . ' 2>&1' ) );
@@ -307,8 +331,21 @@ t_ok( 'form currency: saved and supported is used, missing or unknown is USD (as
 // What the form page sends to the browser.
 $html = \CoinsnapBBF\Shortcode\CoinsnapBBF_Shortcode_Booking_Form::render( array( 'id' => 12 ) );
 t_ok( 'form page: BTC prices shown with 8 decimals', false !== strpos( $html, '0.00050000 BTC' ) );
+t_ok( 'form page: each product is sent as its index, with its price in minor units for the display', false !== strpos( $html, 'value="0"' ) && false !== strpos( $html, 'data-minor="50000"' ) );
+t_form( 14, 'EUR', array( '1.005', '0.285' ) );
+$html14 = \CoinsnapBBF\Shortcode\CoinsnapBBF_Shortcode_Booking_Form::render( array( 'id' => 14 ) );
+t_ok( 'form page: a price of 1.005 EUR is shown as 1.01 EUR, the amount charged', false !== strpos( $html14, '1.01 EUR' ) && false !== strpos( $html14, 'data-minor="101"' ) && false !== strpos( $html14, '0.29 EUR' ) );
+$GLOBALS['t_posts'][15] = new WP_Post( 15, 'coinsnapbbf', 'Draft form', 'draft' );
+$GLOBALS['t_meta'][15]  = $GLOBALS['t_meta'][10];
+t_ok( 'a draft form is not rendered', false !== strpos( \CoinsnapBBF\Shortcode\CoinsnapBBF_Shortcode_Booking_Form::render( array( 'id' => 15 ) ), 'not found' ) );
+$GLOBALS['t_http_log'] = array();
+t_ok( 'a draft form takes no booking and asks the API nothing', 400 === t_create( array( 'form_id' => 15, 'bbf_name' => 'Ann', 'bbf_email' => 'ann@example.test', 'bbf_product_ids' => array( 0 ) ) )->status && array() === $GLOBALS['t_http_log'] );
+$GLOBALS['t_meta'][16]['_coinsnapbbf_products'] = array( 'junk', array( 'description' => 'Ok', 'fiat_price' => '3', 'enabled' => '1' ) );
+$GLOBALS['t_meta'][16]['_coinsnapbbf_payment_settings'] = array( 'currency' => 'EUR' );
+$GLOBALS['t_posts'][16] = new WP_Post( 16, 'coinsnapbbf', 'Junk entry' );
+t_ok( 'a non-array product entry does not break the form page', false !== strpos( \CoinsnapBBF\Shortcode\CoinsnapBBF_Shortcode_Booking_Form::render( array( 'id' => 16 ) ), '3.00 EUR' ) );
 t_ok( 'form page: currency and decimals for the display come from the server', false !== strpos( $html, 'data-currency="BTC"' ) && false !== strpos( $html, 'data-decimals="8"' ) );
-t_ok( 'form page: the discount label and parameters are the saved ones', false !== strpos( $html, 'Bitcoin Price (10% Discount):' ) && false !== strpos( $html, 'data-discount-value="10"' ) );
+t_ok( 'form page: the discount label and parameters are the saved ones', false !== strpos( $html, 'Bitcoin Price (10% Discount):' ) && false !== strpos( $html, 'data-discount-type="percentage"' ) && false !== strpos( $html, 'data-discount-bp="1000"' ) );
 t_ok( 'form page: no API key, store id, webhook secret or settings in the HTML', ! preg_match( '/APIKEY|STORE|whsecret|newsecret|coinsnap_api_key|coinsnapbbf_settings/', $html ) );
 
 // The API refuses the invoice: nothing is stored.
@@ -318,17 +355,73 @@ $before = (int) $db->get_var( 'SELECT COUNT(*) FROM wp_coinsnapbbf_bookings' );
 $res    = t_create( array( 'form_id' => 10, 'bbf_name' => 'Ann', 'bbf_email' => 'ann@example.test', 'bbf_products' => array( 10 ) ) );
 t_ok( 'refused invoice: error for the visitor, no booking stored', 400 === $res->status && (int) $db->get_var( 'SELECT COUNT(*) FROM wp_coinsnapbbf_bookings' ) === $before );
 
-// Rate limit per IP address.
+// Rate limit: only starts that passed validation and are about to ask the API are counted.
+$t_seq = 0;
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/invoices', function () use ( &$t_seq ) {
+	++$t_seq;
+	return t_resp( 200, array( 'id' => 'RL' . $t_seq, 'checkoutLink' => 'https://pay.test/RL' . $t_seq ) );
+} );
+$GLOBALS['t_rl']        = 3;
 $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
-$codes = array();
-for ( $i = 0; $i < 11; $i++ ) {
-	$codes[] = t_create( array( 'form_id' => 10, 'bbf_name' => 'Bot', 'bbf_email' => 'bot@example.test', 'bbf_products' => array( 0.01 ) ) )->status;
+$GLOBALS['t_http_log']  = array();
+$codes                  = array();
+for ( $i = 0; $i < 20; $i++ ) {
+	$codes[] = t_create( array( 'form_id' => 10, 'bbf_name' => 'Bot', 'bbf_email' => 'bot@example.test', 'bbf_product_ids' => array( 99 ) ) )->status;
 }
-t_ok( '10 starts per IP and 10 minutes, the 11th gets 429', 10 === count( array_filter( $codes, function ( $c ) {
-	return 400 === $c;
-} ) ) && 429 === end( $codes ) );
+t_ok( '20 invalid requests: all 400, no API call', array( 400 ) === array_values( array_unique( $codes ) ) && array() === $GLOBALS['t_http_log'] );
+$codes = array();
+for ( $i = 0; $i < 4; $i++ ) {
+	$codes[] = t_create( array( 'form_id' => 10, 'bbf_name' => 'Ann', 'bbf_email' => 'ann@example.test', 'bbf_product_ids' => array( 0 ) ) )->status;
+}
+t_ok( '...they locked nobody out: with a limit of 3, three real starts pass and the fourth gets 429', array( 200, 200, 200, 429 ) === $codes );
+t_ok( '...and the fourth asked the API nothing', 3 === count( t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/invoices' ) ) );
 $_SERVER['REMOTE_ADDR'] = '203.0.113.10';
-t_ok( 'another IP address is not limited', 400 === t_create( array( 'form_id' => 10, 'bbf_name' => 'Ann', 'bbf_email' => 'ann@example.test', 'bbf_products' => array( 0.01 ) ) )->status );
+t_ok( 'another address is not limited', 200 === t_create( array( 'form_id' => 10, 'bbf_name' => 'Ann', 'bbf_email' => 'ann@example.test', 'bbf_product_ids' => array( 0 ) ) )->status );
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1'; // a proxy
+add_filter( 'coinsnapbbf_client_ip', function ( $ip ) {
+	return $GLOBALS['t_client_ip'] ?? $ip;
+} );
+$GLOBALS['t_client_ip'] = '198.51.100.7';
+$a = array();
+for ( $i = 0; $i < 4; $i++ ) {
+	$a[] = t_create( array( 'form_id' => 10, 'bbf_name' => 'P', 'bbf_email' => 'p@example.test', 'bbf_product_ids' => array( 0 ) ) )->status;
+}
+$GLOBALS['t_client_ip'] = '198.51.100.8';
+t_ok( 'behind a proxy the filter coinsnapbbf_client_ip separates visitors', array( 200, 200, 200, 429 ) === $a && 200 === t_create( array( 'form_id' => 10, 'bbf_name' => 'Q', 'bbf_email' => 'q@example.test', 'bbf_product_ids' => array( 0 ) ) )->status );
+unset( $GLOBALS['t_client_ip'] );
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1:2::5';
+$v6a                    = \CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::client_address();
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1:2:ffff::9';
+$v6b                    = \CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::client_address();
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1:3::5';
+$v6c                    = \CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit::client_address();
+t_ok( 'IPv6 addresses of one /64 share a counter, another /64 does not', $v6a === $v6b && $v6a !== $v6c );
+t_ok( 'the slots are rows in the options table, never autoloaded', (int) $db->get_var( "SELECT COUNT(*) FROM wp_options WHERE option_name LIKE 'coinsnapbbf_rl_%' AND autoload = 'no'" ) > 0 );
+$GLOBALS['t_rl']        = 1000;
+$_SERVER['REMOTE_ADDR'] = '198.51.100.1';
+
+// Products are identified by their index; two products with the same price are never mixed up.
+t_form( 13, 'EUR', array( '50', '50', '30' ) );
+$GLOBALS['t_meta'][13]['_coinsnapbbf_products'][0]['description'] = 'Monday 10:00';
+$GLOBALS['t_meta'][13]['_coinsnapbbf_products'][1]['description'] = 'Tuesday 10:00';
+t_create_route( 'TUE' );
+t_create( array( 'form_id' => 13, 'bbf_name' => 'Tia', 'bbf_email' => 'tia@example.test', 'bbf_product_ids' => array( 1 ) ) );
+t_ok( 'ticking Tuesday (50 EUR) records Tuesday, not Monday (same price)', array( 'Tuesday 10:00' ) === array_column( json_decode( (string) $db->t_booking( 'TUE' )['products'], true ), 'description' ) );
+t_create_route( 'BOTH' );
+t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( '0', '1' ) ) );
+t_ok( 'ticking both records Monday and Tuesday, amount 90 EUR (100 - 10 %)', array( 'Monday 10:00', 'Tuesday 10:00' ) === array_column( json_decode( (string) $db->t_booking( 'BOTH' )['products'], true ), 'description' ) && array( 'amount' => '90.00', 'currency' => 'EUR' ) === $rec( 'BOTH' ) );
+$GLOBALS['t_http_log'] = array();
+t_ok( 'the same index twice is refused', 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( 1, 1 ) ) )->status );
+t_ok( 'an unknown or non-integer index is refused', 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( 7 ) ) )->status && 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_product_ids' => array( '1.0' ) ) )->status );
+t_ok( 'a cached old page sending the shared price 50 is refused (ambiguous)', 400 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_products' => array( 50 ) ) )->status );
+t_ok( '...none of these asked the API', array() === $GLOBALS['t_http_log'] );
+t_create_route( 'OLDPAGE' );
+t_ok( 'a cached old page sending a unique price (30) still works', 200 === t_create( array( 'form_id' => 13, 'bbf_name' => 'Bo', 'bbf_email' => 'bo@example.test', 'bbf_products' => array( 30 ) ) )->status );
+
+// The booking cannot be stored: the visitor is not sent to the invoice.
+t_create_route( 'TUE' ); // an invoice id that already has a booking: the insert fails
+$res = t_create( array( 'form_id' => 13, 'bbf_name' => 'Dup', 'bbf_email' => 'dup@example.test', 'bbf_product_ids' => array( 2 ) ) );
+t_ok( 'a failed insert: error, no checkout link for the visitor', 400 === $res->status && empty( $res->data['payment_url'] ) );
 
 // =====================================================================================
 // Fulfilment: webhook and poll fulfil exactly once; non-paid events.
@@ -349,7 +442,6 @@ t_ok( 'coinsnapbbf_booking_settled fired once', 1 === did_action( 'coinsnapbbf_b
 
 // Poll first, then the webhook.
 t_create_route( 'INV2' );
-$_SERVER['REMOTE_ADDR'] = '198.51.100.1';
 t_create( array( 'form_id' => 10, 'bbf_name' => 'Bob', 'bbf_email' => 'bob@example.test', 'bbf_products' => array( 20 ) ) );
 t_invoice( 'INV2', 'New', 18 );
 t_ok( 'poll while New: not paid', false === t_poll( 'INV2' ) );
@@ -379,6 +471,26 @@ t_invoice( 'FOREIGN', 'Settled', 13.95 );
 t_ok( 'Settled invoice of another plugin: 200, nothing fulfilled', 200 === t_deliver( t_webhook( 'FOREIGN' ) ) && 0 === t_mails( 'FOREIGN' ) );
 $GLOBALS['t_http_log'] = array();
 t_ok( 'poll for an invoice this plugin did not create: not paid, the API is not asked', false === t_poll( 'FOREIGN' ) && array() === $GLOBALS['t_http_log'] );
+$db->query( "UPDATE wp_coinsnapbbf_payments SET created_at = '" . gmdate( 'Y-m-d H:i:s', time() - 3 * DAY_IN_SECONDS ) . "' WHERE payment_invoice_id = 'INV3'" );
+unset( $GLOBALS['t_trans'][ 'coinsnapbbf_poll_' . md5( 'INV3' ) ] );
+$GLOBALS['t_http_log'] = array();
+t_ok( 'poll for an unpaid invoice older than 2 days: not paid, the API is not asked', false === t_poll( 'INV3' ) && array() === $GLOBALS['t_http_log'] );
+add_filter( 'coinsnapbbf_poll_api_limit', function ( $n ) {
+	return $GLOBALS['t_poll_limit'] ?? $n;
+} );
+$GLOBALS['t_poll_limit'] = 1;
+t_create_route( 'PL1' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'Pl', 'bbf_email' => 'pl@example.test', 'bbf_product_ids' => array( 0 ) ) );
+t_create_route( 'PL2' );
+t_create( array( 'form_id' => 10, 'bbf_name' => 'Pl', 'bbf_email' => 'pl@example.test', 'bbf_product_ids' => array( 0 ) ) );
+$db->query( "DELETE FROM wp_options WHERE option_name LIKE 'coinsnapbbf_rl_60_%'" );
+t_invoice( 'PL1', 'New', 9 );
+t_invoice( 'PL2', 'New', 9 );
+$GLOBALS['t_http_log'] = array();
+t_poll( 'PL1' );
+t_poll( 'PL2' );
+t_ok( 'site-wide poll cap (1 a minute here): the second invoice is not asked', 1 === count( t_requests( 'GET https://coinsnap.test/api/v1/stores/STORE/invoices/PL' ) ) );
+unset( $GLOBALS['t_poll_limit'] );
 
 // Non-paid events.
 t_create_route( 'INV4' );
@@ -481,6 +593,59 @@ $GLOBALS['t_settings_errors'] = array();
 $GLOBALS['t_opts']['coinsnapbbf_webhook'] = array();
 $plugin->maybe_register_webhook_on_save( array(), $GLOBALS['t_opts']['coinsnapbbf_settings'] );
 t_ok( 'saving settings on a store without webhooks tries to register and reports the refusal', 1 === count( $GLOBALS['t_settings_errors'] ) && false !== strpos( $GLOBALS['t_settings_errors'][0][2], 'HTTP 400' ) );
+$t_log = function () {
+	$out = '';
+	foreach ( glob( BBF_TEST_UPLOADS . '/coinsnapbbf-logs/*' ) as $f ) {
+		$out .= (string) file_get_contents( $f );
+	}
+	return $out;
+};
+t_ok( '...and logs it (status and message only: no key, secret or store id)', false !== strpos( $t_log(), 'webhook registration refused: HTTP 400: Webhook URL must be a valid HTTPS URL.' ) && ! preg_match( '/APIKEY|whsecret|newsecret|STORE/', $t_log() ) );
+
+// The settings page shows refusals (WordPress does not print settings errors on a top-level page),
+// and registers a missing webhook itself, e.g. after BTCPay "Generate API key" saved a key.
+$GLOBALS['t_settings_errors'] = array();
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 403, array( 'message' => 'This store has reached its webhook limit. Please contact support to raise it.' ) ) );
+$GLOBALS['t_http_log'] = array();
+ob_start();
+$plugin->ensure_webhook_on_settings_page();
+settings_errors( 'coinsnapbbf_settings' );
+$page = ob_get_clean();
+t_ok( 'settings page with no stored webhook: registers, and shows the refusal', 1 === count( t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) ) && false !== strpos( $page, 'HTTP 403: This store has reached its webhook limit.' ) );
+t_ok( '...logged too', false !== strpos( $t_log(), 'webhook registration refused: HTTP 403' ) );
+$GLOBALS['t_http_log'] = array();
+$plugin->ensure_webhook_on_settings_page();
+t_ok( '...the next page view within 10 minutes does not try again', array() === $GLOBALS['t_http_log'] );
+t_ok( 'the settings page calls settings_errors() for coinsnapbbf_settings', false !== strpos( (string) file_get_contents( $root . '/src/Admin/class-coinsnapbbf-admin-settings.php' ), "settings_errors( \\CoinsnapBBF\\CoinsnapBBF_Constants::OPTION_KEY )" ) );
+unset( $GLOBALS['t_trans']['coinsnapbbf_webhook_try_coinsnap'] );
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 200, array( 'id' => 'WH3', 'secret' => 'thirdsecret', 'url' => 'https://site.test/wp-json/coinsnapbbf/v1/webhook/coinsnap' ) ) );
+$plugin->ensure_webhook_on_settings_page();
+t_ok( 'settings page: a missing webhook is registered and stored', 'thirdsecret' === get_option( 'coinsnapbbf_webhook' )['coinsnap']['secret'] );
+$GLOBALS['t_http_log'] = array();
+$plugin->ensure_webhook_on_settings_page();
+t_ok( 'settings page with a stored webhook: no API call', array() === $GLOBALS['t_http_log'] );
+
+// Re-register when the server cannot be asked, or refuses: the previous record stays.
+$before = get_option( 'coinsnapbbf_webhook' );
+t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 502, array() ) );
+$GLOBALS['t_http_log'] = array();
+$_POST                 = array( 'apiNonce' => 'nonce-coinsnap-ajax-nonce' );
+try {
+	$plugin->handle_reregister_webhook();
+	$out = null;
+} catch ( T_Exit $e ) {
+	$out = $e;
+}
+t_ok( 'Re-register while the server cannot be asked: error, nothing created, previous record kept', $out && false === $out->payload['success'] && array() === t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks' ) && $before === get_option( 'coinsnapbbf_webhook' ) );
+t_route( 'GET https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 400, array( 'message' => 'No webhooks found.' ) ) );
+t_route( 'POST https://coinsnap.test/api/v1/stores/STORE/webhooks', t_resp( 429, array( 'message' => 'Too many webhook URL changes today.' ) ) );
+try {
+	$plugin->handle_reregister_webhook();
+	$out = null;
+} catch ( T_Exit $e ) {
+	$out = $e;
+}
+t_ok( 'Re-register refused: error with the reason, previous record kept', $out && false !== strpos( (string) $out->payload['data'], 'HTTP 429: Too many webhook URL changes today.' ) && $before === get_option( 'coinsnapbbf_webhook' ) );
 
 // =====================================================================================
 // vendor/ matches composer.lock (full byte check: php tests/core-bundle-test.php --verify).
@@ -523,6 +688,7 @@ require $root . '/uninstall.php';
 t_ok( 'own options are gone', false === get_option( 'coinsnapbbf_settings' ) && false === get_option( 'coinsnapbbf_webhook' ) && false === get_option( 'coinsnapbbf_discount' ) && false === get_option( Upgrade::FLAG ) );
 t_ok( "own amount records are gone", false === $rec( 'INV1' ) && false === $rec( 'OLD1' ) );
 t_ok( "another plugin's options and amount records stay", array( 'x' => 1 ) === get_option( 'wbppc_settings' ) && false !== get_option( 'coinsnap_core_inv_' . md5( 'wbppc_settings|INV1' ) ) && 123 === get_option( 'coinsnap_core_records_since' ) );
+t_ok( 'rate-limit slots and the log directory are gone', 0 === (int) $db->get_var( "SELECT COUNT(*) FROM wp_options WHERE option_name LIKE 'coinsnapbbf_rl_%'" ) && ! is_dir( BBF_TEST_UPLOADS . '/coinsnapbbf-logs' ) );
 t_ok( 'own tables are dropped', null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_coinsnapbbf_bookings'" ) && null === $db->get_var( "SELECT name FROM sqlite_master WHERE name = 'wp_coinsnapbbf_payments'" ) );
 
 // =====================================================================================

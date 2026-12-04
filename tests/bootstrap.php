@@ -327,7 +327,13 @@ function wp_generate_password( $n = 12, $special = true ) {
 function settings_fields( $group ) {
 	echo '<input type="hidden" name="option_page" value="' . esc_attr( $group ) . '" /><input type="hidden" name="_wpnonce" value="nonce-' . esc_attr( $group ) . '-options" />';
 }
-function settings_errors( ...$a ) {}
+function settings_errors( $setting = '' ) {
+	foreach ( $GLOBALS['t_settings_errors'] as $e ) {
+		if ( '' === $setting || $e[0] === $setting ) {
+			echo '<div class="notice notice-error settings-error"><p>' . htmlspecialchars( (string) $e[2], ENT_QUOTES ) . '</p></div>';
+		}
+	}
+}
 function submit_button( ...$a ) {
 	echo '<button type="submit">Save</button>';
 }
@@ -370,10 +376,12 @@ class WP_Post {
 	public $ID;
 	public $post_type;
 	public $post_title;
-	public function __construct( $id, $type, $title ) {
-		$this->ID         = $id;
-		$this->post_type  = $type;
-		$this->post_title = $title;
+	public $post_status;
+	public function __construct( $id, $type, $title, $status = 'publish' ) {
+		$this->ID          = $id;
+		$this->post_type   = $type;
+		$this->post_title  = $title;
+		$this->post_status = $status;
 	}
 }
 function get_post( $id ) {
@@ -481,6 +489,7 @@ function rest_ensure_response( $r ) {
 // ---------- database: wpdb on SQLite, so the SQL really runs ----------
 class T_Wpdb {
 	public $prefix     = 'wp_';
+	public $options    = 'wp_options';
 	public $insert_id  = 0;
 	public $last_error = '';
 	public $pdo;
@@ -490,6 +499,7 @@ class T_Wpdb {
 		$this->t_create();
 	}
 	public function t_create() {
+		$this->pdo->exec( "CREATE TABLE IF NOT EXISTS wp_options ( option_id INTEGER PRIMARY KEY AUTOINCREMENT, option_name TEXT NOT NULL UNIQUE, option_value TEXT NOT NULL, autoload TEXT NOT NULL DEFAULT 'yes' )" );
 		$this->pdo->exec(
 			"CREATE TABLE IF NOT EXISTS wp_coinsnapbbf_bookings (
 				id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id TEXT NOT NULL DEFAULT '' UNIQUE, form_id INTEGER NOT NULL DEFAULT 0,
@@ -534,6 +544,12 @@ class T_Wpdb {
 	}
 	private function run( $sql ) {
 		$this->last_error = '';
+		// MySQL's INSERT IGNORE.
+		$sql = preg_replace( '/^INSERT IGNORE INTO/', 'INSERT OR IGNORE INTO', $sql );
+		// MySQL's LIKE '...\\_...' escapes; SQLite needs an ESCAPE clause.
+		if ( false !== strpos( $sql, 'LIKE' ) && false !== strpos( $sql, '\\' ) ) {
+			$sql = preg_replace( "/(LIKE '[^']*')/", '$1 ESCAPE \'\\\'', $sql );
+		}
 		if ( preg_match( "/^SHOW TABLES LIKE '(.+)'$/", $sql, $m ) ) {
 			$sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = " . $this->pdo->quote( $m[1] );
 		}
@@ -624,6 +640,12 @@ if ( ! empty( $GLOBALS['t_old_core'] ) ) {
 
 // ---------- the plugin ----------
 require dirname( __DIR__ ) . '/coinsnap-bitcoin-booking-form.php';
+
+// Starts per visitor address: high by default so tests that are not about the limit are not
+// throttled; a test sets $GLOBALS['t_rl'] to check the limit.
+add_filter( 'coinsnapbbf_create_rate_limit', function () {
+	return $GLOBALS['t_rl'] ?? 1000;
+} );
 
 /** Run plugins_loaded and init, as WordPress does after loading the plugins. */
 function t_boot() {

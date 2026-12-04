@@ -13,6 +13,10 @@
  * Composer; set COMPOSER_BIN to use another binary than "composer").
  */
 
+if ( PHP_SAPI !== 'cli' ) {
+	exit; // Test file: command line only.
+}
+
 $GLOBALS['t_pass'] = 0;
 $GLOBALS['t_fail'] = 0;
 
