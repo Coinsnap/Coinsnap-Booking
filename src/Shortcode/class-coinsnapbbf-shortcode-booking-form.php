@@ -9,9 +9,9 @@ declare(strict_types=1);
 
 namespace CoinsnapBBF\Shortcode;
 
+use CoinsnapBBF\Admin\CoinsnapBBF_Admin_Discount;
 use CoinsnapBBF\CoinsnapBBF_Constants;
-use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory as ProviderFactory;
-use CoinsnapCore\Admin\SettingsPage;
+use CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing as Pricing;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -102,21 +102,23 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 		// Per-form payment settings.
 		$payment_meta = get_post_meta( $form_id, '_coinsnapbbf_payment_settings', true );
 		$payment_meta = is_array( $payment_meta ) ? $payment_meta : array();
-		$currency     = sanitize_text_field( $payment_meta['currency'] ?? 'EUR' );
+		$currency     = Pricing::form_currency( $payment_meta ); // the currency the invoice is created in
+		$decimals     = Pricing::decimals( $currency );
 		$cancel_url   = esc_url( $payment_meta['cancel_url'] ?? '' );
 		$success_url  = esc_url( $payment_meta['success_url'] ?? '' ) ?: esc_url( home_url( '/' ) );
 
-		// Bitcoin Discount settings from core.
-		$discount        = SettingsPage::get_discount_settings( ProviderFactory::make_instance() );
+		// Bitcoin Discount (plugin option). The page shows what Pricing::charge_amount() charges: the
+		// script mirrors that function and is corrected by the server's figure when the invoice is created.
+		$discount        = CoinsnapBBF_Admin_Discount::get();
 		$discount_active = $discount['enabled'] && $discount['value'] > 0.0;
 		$discount_label  = '';
 		if ( $discount_active ) {
 			if ( 'percentage' === $discount['type'] ) {
 				/* translators: %s: discount percentage e.g. "10" */
-				$discount_label = sprintf( __( 'Bitcoin Price (%s%% Discount):', 'coinsnap-bitcoin-booking-form' ), number_format( $discount['value'], 0 ) );
+				$discount_label = sprintf( __( 'Bitcoin Price (%s%% Discount):', 'coinsnap-bitcoin-booking-form' ), rtrim( rtrim( number_format( $discount['value'], 2, '.', '' ), '0' ), '.' ) );
 			} else {
 				/* translators: 1: discount amount 2: currency code */
-				$discount_label = sprintf( __( 'Bitcoin Price (%1$s %2$s Discount):', 'coinsnap-bitcoin-booking-form' ), number_format( $discount['value'], 2, '.', '' ), $currency );
+				$discount_label = sprintf( __( 'Bitcoin Price (%1$s %2$s Discount):', 'coinsnap-bitcoin-booking-form' ), number_format( $discount['value'], $decimals, '.', '' ), $currency );
 			}
 		}
 
@@ -140,6 +142,7 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 			data-nonce="<?php echo esc_attr( $nonce ); ?>"
 			data-form-id="<?php echo esc_attr( $form_id ); ?>"
 			data-currency="<?php echo esc_attr( $currency ); ?>"
+			data-decimals="<?php echo esc_attr( (string) $decimals ); ?>"
 			data-success-url="<?php echo esc_attr( $success_url ); ?>"
 			data-discount-enabled="<?php echo $discount_active ? '1' : '0'; ?>"
 			data-discount-type="<?php echo esc_attr( $discount['type'] ); ?>"
@@ -169,7 +172,7 @@ class CoinsnapBBF_Shortcode_Booking_Form {
 					<span class="coinsnapbbf-product-info">
 						<span class="coinsnapbbf-product-description"><?php echo esc_html( $description ); ?></span>
 						<span class="coinsnapbbf-product-price">
-							<?php echo esc_html( number_format( $price, 2, '.', ',' ) . ' ' . $currency ); ?>
+							<?php echo esc_html( number_format( $price, $decimals, '.', ',' ) . ' ' . $currency ); ?>
 						</span>
 					</span>
 				</label>

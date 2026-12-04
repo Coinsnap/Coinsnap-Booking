@@ -24,97 +24,90 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Handles incoming webhook events from Coinsnap and BTCPay Server.
+ * Applies payment events to bookings: the one place that fulfils a booking.
+ *
+ * Both paid paths, the signed webhook (CoinsnapBBF_Rest_Routes) and the public status poll, end in
+ * process(), after the payment server's API was asked (core InvoiceCheck: Settled, created here, the
+ * recorded amount and currency). A booking is fulfilled (status 'settled', merchant e-mail, action
+ * coinsnapbbf_booking_settled) only by the call for which PaymentTable::mark_paid_once() returns true,
+ * so webhook retries, replays and the poll together fulfil it exactly once.
+ *
+ * Non-paid events change little: an invoice the API reports Expired or Invalid moves the core payment
+ * row from 'unpaid' to 'failed' (a late payment can still move it to 'paid') and the booking from
+ * 'pending' to 'expired' or 'cancelled'. A booking that is settled never moves back, and New or
+ * Processing changes nothing.
  */
 class CoinsnapBBF_Services_Webhook_Handler {
 
 	/**
-	 * Register action hook listeners.
-	 * Called from CoinsnapBBF_Plugin::boot().
+	 * Kept for compatibility: the plugin no longer listens to its own webhook actions; the REST
+	 * routes call process() directly.
 	 *
 	 * @return void
 	 */
-	public static function register(): void {
-		add_action( 'coinsnapbbf_coinsnap_webhook', array( __CLASS__, 'handle' ) );
-		add_action( 'coinsnapbbf_btcpay_webhook',   array( __CLASS__, 'handle' ) );
+	public static function register(): void {}
+
+	/**
+	 * Apply one payment event.
+	 *
+	 * @param string $invoice_id Invoice id (from the webhook body or the poll URL; only used to look up our rows).
+	 * @param bool   $paid       Whether the API says the invoice pays this plugin's payment row.
+	 * @param string $api_status Invoice status as the API reported it, for non-paid events ('' if not asked).
+	 * @return bool True only for the call that fulfilled the booking.
+	 */
+	public static function process( string $invoice_id, bool $paid, string $api_status = '' ): bool {
+		if ( '' === $invoice_id || ! \coinsnapbbf_core_ok() ) {
+			return false;
+		}
+		$inst = ProviderFactory::make_instance();
+
+		if ( $paid ) {
+			if ( true !== PaymentTable::mark_paid_once( $inst, $invoice_id ) ) {
+				return false; // Already paid (retry, replay, poll) or not ours.
+			}
+			self::fulfil( $invoice_id );
+			return true;
+		}
+
+		if ( 'Expired' === $api_status || 'Invalid' === $api_status ) {
+			global $wpdb;
+			$table = PaymentTable::table_name( $inst, $wpdb );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- single conditional write.
+			$wpdb->query(
+				$wpdb->prepare(
+					"UPDATE %i SET payment_status = 'failed' WHERE payment_invoice_id = %s AND payment_status = 'unpaid'",
+					$table,
+					$invoice_id
+				)
+			);
+			CoinsnapBBF_DB_Manager::update_status_if_pending( $invoice_id, 'Expired' === $api_status ? 'expired' : 'cancelled' );
+		}
+		return false;
 	}
 
 	/**
-	 * Process a parsed webhook event.
+	 * Mark the booking settled and notify the merchant. Called once per invoice (see process()).
 	 *
-	 * @param array $parsed { invoice_id: string, paid: bool, type: string, metadata: array }
+	 * @param string $invoice_id Invoice id.
 	 * @return void
 	 */
-	public static function handle( array $parsed ): void {
-		$invoice_id = (string) ( $parsed['invoice_id'] ?? '' );
-		$paid       = (bool) ( $parsed['paid'] ?? false );
-		$type       = (string) ( $parsed['type'] ?? '' );
-
-		if ( '' === $invoice_id ) {
-			return;
+	private static function fulfil( string $invoice_id ): void {
+		CoinsnapBBF_DB_Manager::update_status( $invoice_id, 'settled' );
+		$booking = CoinsnapBBF_DB_Manager::get_by_invoice_id( $invoice_id );
+		if ( is_array( $booking ) ) {
+			self::send_merchant_email( $booking );
 		}
 
-		$status = self::resolve_status( $type, $paid );
-
-		// Always persist the status update.
-		CoinsnapBBF_DB_Manager::update_status( $invoice_id, $status );
-
-		// Mirror status in the shared PaymentTable (used by the Transactions page).
-		global $wpdb;
-		$inst        = ProviderFactory::make_instance();
-		$table_name  = PaymentTable::table_name( $inst, $wpdb );
-		$pay_status  = ( 'settled' === $status ) ? 'paid' : $status;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- write; cache invalidated by update_status() above.
-		$wpdb->update(
-			$table_name,
-			array(
-				'payment_status' => $pay_status,
-				'updated_at'     => current_time( 'mysql' ),
-			),
-			array( 'payment_invoice_id' => $invoice_id )
-		);
-
-		// Send merchant notification only on settlement, and only once.
-		// A short-lived transient guards against double-send when both the
-		// polling endpoint and the webhook fire within the same time window.
-		if ( 'settled' === $status ) {
-			$sent_key = 'coinsnapbbf_email_sent_' . md5( $invoice_id );
-			if ( ! get_transient( $sent_key ) ) {
-				set_transient( $sent_key, '1', HOUR_IN_SECONDS );
-				$booking = CoinsnapBBF_DB_Manager::get_by_invoice_id( $invoice_id );
-				if ( is_array( $booking ) ) {
-					self::send_merchant_email( $booking );
-				}
-			}
-		}
+		/**
+		 * Fires once when a booking has been paid.
+		 *
+		 * @param string     $invoice_id Invoice id.
+		 * @param array|null $booking    Booking row.
+		 */
+		do_action( 'coinsnapbbf_booking_settled', $invoice_id, $booking );
 	}
 
 	// ── Private helpers ───────────────────────────────────────────────────────── //
-
-	/**
-	 * Map a webhook event type to a booking status string.
-	 *
-	 * @param string $type Webhook event type (e.g. 'InvoiceSettled').
-	 * @param bool   $paid Whether `parse_webhook()` already determined the invoice paid.
-	 * @return string 'settled' | 'expired' | 'cancelled' | 'pending'
-	 */
-	private static function resolve_status( string $type, bool $paid ): string {
-		if ( $paid ) {
-			return 'settled';
-		}
-
-		$expired_types   = array( 'InvoiceExpired', 'Expired' );
-		$cancelled_types = array( 'InvoiceVoid', 'InvoiceInvalid', 'Void', 'Invalid' );
-
-		if ( in_array( $type, $expired_types, true ) ) {
-			return 'expired';
-		}
-		if ( in_array( $type, $cancelled_types, true ) ) {
-			return 'cancelled';
-		}
-
-		return 'pending';
-	}
 
 	/**
 	 * Send an HTML settlement email to the merchant.
@@ -145,7 +138,8 @@ class CoinsnapBBF_Services_Webhook_Handler {
 		$form_title = $form_id ? (string) get_the_title( $form_id ) : __( 'Unknown Form', 'coinsnap-bitcoin-booking-form' );
 		$invoice_id = (string) ( $booking['invoice_id'] ?? '' );
 		$currency   = (string) ( $booking['currency'] ?? '' );
-		$amount     = number_format( (float) ( $booking['amount'] ?? 0 ), 2 );
+		$decimals   = \CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing::decimals( $currency );
+		$amount     = number_format( (float) ( $booking['amount'] ?? 0 ), $decimals, '.', '' );
 		$products   = is_array( $booking['products'] ) ? $booking['products'] : array();
 
 		/* translators: 1: booking form title, 2: invoice ID */
@@ -179,12 +173,14 @@ class CoinsnapBBF_Services_Webhook_Handler {
 		string $amount,
 		string $currency
 	): string {
-		$name       = esc_html( (string) ( $booking['customer_name'] ?? '' ) );
-		$email      = esc_html( (string) ( $booking['customer_email'] ?? '' ) );
+		// Escaped where printed below.
+		$name       = (string) ( $booking['customer_name'] ?? '' );
+		$email      = (string) ( $booking['customer_email'] ?? '' );
 		$notes_raw  = (string) ( $booking['customer_notes'] ?? '' );
 		$notes      = nl2br( esc_html( $notes_raw ) );
-		$invoice_id = esc_html( (string) ( $booking['invoice_id'] ?? '' ) );
-		$created_at = esc_html( (string) ( $booking['created_at'] ?? '' ) );
+		$invoice_id = (string) ( $booking['invoice_id'] ?? '' );
+		$created_at = (string) ( $booking['created_at'] ?? '' );
+		$decimals   = \CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing::decimals( $currency );
 
 		ob_start();
 		?>
@@ -263,7 +259,7 @@ table.products td { padding: 8px 10px; border-bottom: 1px solid #eee; vertical-a
           <td><?php echo esc_html( (string) ( $idx + 1 ) ); ?></td>
           <td><?php echo esc_html( (string) ( $product['article_number'] ?? '' ) ); ?></td>
           <td><?php echo esc_html( (string) ( $product['description'] ?? '' ) ); ?></td>
-          <td><?php echo esc_html( number_format( (float) ( $product['fiat_price'] ?? 0 ), 2 ) ); ?></td>
+          <td><?php echo esc_html( number_format( (float) ( $product['fiat_price'] ?? 0 ), $decimals, '.', '' ) ); ?></td>
         </tr>
         <?php endforeach; ?>
         <tr class="total-row">

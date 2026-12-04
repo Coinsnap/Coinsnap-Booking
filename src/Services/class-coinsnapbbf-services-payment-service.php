@@ -15,11 +15,14 @@ declare(strict_types=1);
 namespace CoinsnapBBF\Services;
 
 use CoinsnapBBF\CoinsnapBBF_Constants;
+use CoinsnapBBF\Admin\CoinsnapBBF_Admin_Discount;
 use CoinsnapBBF\Admin\CoinsnapBBF_Admin_Settings;
 use CoinsnapBBF\DB\CoinsnapBBF_DB_Manager;
+use CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing as Pricing;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory as ProviderFactory;
 use CoinsnapCore\CoinsnapConstants;
 use CoinsnapCore\Database\PaymentTable;
+use CoinsnapCore\Webhook\InvoiceCheck;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -53,6 +56,15 @@ class CoinsnapBBF_Services_Payment_Service {
 	 * @return array { success: bool, payment_url?: string, invoice_id?: string, message?: string }
 	 */
 	public static function create_invoice( int $form_id, array $post_data ): array {
+		// ── 0. The running core must be able to check payments ────────────────── //
+
+		if ( ! \coinsnapbbf_core_ok() ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Payments are temporarily unavailable. Please contact the site administrator.', 'coinsnap-bitcoin-booking-form' ),
+			);
+		}
+
 		// ── 1. Validate the form post exists ─────────────────────────────────── //
 
 		$post = get_post( $form_id );
@@ -65,9 +77,13 @@ class CoinsnapBBF_Services_Payment_Service {
 
 		// ── 2. Required field validation ──────────────────────────────────────── //
 
-		$name  = sanitize_text_field( $post_data['bbf_name'] ?? '' );
-		$email = sanitize_email( $post_data['bbf_email'] ?? '' );
-		$notes = sanitize_textarea_field( $post_data['bbf_notes'] ?? '' );
+		// Scalars only, and no longer than the columns they are stored in (payment table: 190).
+		$name  = mb_substr( sanitize_text_field( is_scalar( $post_data['bbf_name'] ?? '' ) ? (string) ( $post_data['bbf_name'] ?? '' ) : '' ), 0, 190 );
+		$email = sanitize_email( is_scalar( $post_data['bbf_email'] ?? '' ) ? (string) ( $post_data['bbf_email'] ?? '' ) : '' );
+		$notes = mb_substr( sanitize_textarea_field( is_scalar( $post_data['bbf_notes'] ?? '' ) ? (string) ( $post_data['bbf_notes'] ?? '' ) : '' ), 0, 2000 );
+		if ( strlen( $email ) > 190 ) {
+			$email = '';
+		}
 
 		$errors = array();
 		if ( '' === $name ) {
@@ -92,9 +108,11 @@ class CoinsnapBBF_Services_Payment_Service {
 
 		// Build a price-keyed map of enabled products (price formatted to 8 dp as key).
 		// First match wins when two products share the same price.
-		$enabled_map = array();
+		$enabled_map   = array();
+		$enabled_count = 0;
 		foreach ( $all_products as $p ) {
-			if ( '1' === ( $p['enabled'] ?? '0' ) && '' !== ( $p['fiat_price'] ?? '' ) ) {
+			if ( is_array( $p ) && '1' === ( $p['enabled'] ?? '0' ) && '' !== ( $p['fiat_price'] ?? '' ) ) {
+				++$enabled_count;
 				$pk = number_format( (float) $p['fiat_price'], 8, '.', '' );
 				if ( ! array_key_exists( $pk, $enabled_map ) ) {
 					$enabled_map[ $pk ] = $p;
@@ -102,9 +120,11 @@ class CoinsnapBBF_Services_Payment_Service {
 			}
 		}
 
-		// Collect the prices submitted by the user (array of numeric strings).
+		// The browser sends the prices of the ticked products only to say WHICH products were picked
+		// (that is how the form has always identified them). Every one must be the saved price of an
+		// enabled product, and the amount is computed from the saved prices below, never from the request.
 		$submitted_prices = isset( $post_data['bbf_products'] ) && is_array( $post_data['bbf_products'] )
-			? $post_data['bbf_products']
+			? array_values( $post_data['bbf_products'] )
 			: array();
 
 		if ( empty( $submitted_prices ) ) {
@@ -113,13 +133,25 @@ class CoinsnapBBF_Services_Payment_Service {
 				'message' => __( 'Please select at least one product.', 'coinsnap-bitcoin-booking-form' ),
 			);
 		}
+		// Each product can be ticked once, so there are never more selections than enabled products.
+		if ( count( $submitted_prices ) > $enabled_count ) {
+			return array(
+				'success' => false,
+				'message' => __( 'One or more selected products are invalid.', 'coinsnap-bitcoin-booking-form' ),
+			);
+		}
 
 		// Validate every submitted price and capture the matched product details.
-		$amount            = 0.0;
+		$saved_prices      = array();
 		$selected_products = array();
 		foreach ( $submitted_prices as $raw_price ) {
-			$price = (float) $raw_price;
-			$pk    = number_format( $price, 8, '.', '' );
+			if ( ! is_scalar( $raw_price ) || ! is_numeric( $raw_price ) ) {
+				return array(
+					'success' => false,
+					'message' => __( 'One or more selected products are invalid.', 'coinsnap-bitcoin-booking-form' ),
+				);
+			}
+			$pk = number_format( (float) $raw_price, 8, '.', '' );
 			if ( ! array_key_exists( $pk, $enabled_map ) ) {
 				return array(
 					'success' => false,
@@ -127,18 +159,11 @@ class CoinsnapBBF_Services_Payment_Service {
 				);
 			}
 			$matched             = $enabled_map[ $pk ];
+			$saved_prices[]      = $matched['fiat_price'];
 			$selected_products[] = array(
 				'article_number' => (string) ( $matched['article_number'] ?? '' ),
 				'description'    => (string) ( $matched['description'] ?? '' ),
-				'fiat_price'     => $price,
-			);
-			$amount += $price;
-		}
-
-		if ( $amount <= 0.0 ) {
-			return array(
-				'success' => false,
-				'message' => __( 'Total amount must be greater than zero.', 'coinsnap-bitcoin-booking-form' ),
+				'fiat_price'     => (float) $matched['fiat_price'],
 			);
 		}
 
@@ -147,13 +172,19 @@ class CoinsnapBBF_Services_Payment_Service {
 		$payment_meta = get_post_meta( $form_id, '_coinsnapbbf_payment_settings', true );
 		$payment_meta = is_array( $payment_meta ) ? $payment_meta : array();
 
-		$currency    = sanitize_text_field( $payment_meta['currency'] ?? 'USD' );
+		$currency    = Pricing::form_currency( $payment_meta );
 		$success_url = esc_url_raw( $payment_meta['success_url'] ?? '' ) ?: home_url( '/' );
 		$cancel_url  = esc_url_raw( $payment_meta['cancel_url'] ?? '' );
 
-		$supported = defined( 'COINSNAP_CURRENCIES' ) ? (array) COINSNAP_CURRENCIES : array( 'EUR', 'USD', 'SATS', 'BTC' );
-		if ( ! in_array( $currency, $supported, true ) ) {
-			$currency = 'USD';
+		// The amount charged: saved prices, Bitcoin discount applied, rounded for the currency. The same
+		// figure is sent to the payment server, recorded for the payment check, stored with the booking
+		// and returned to the page.
+		$amount = Pricing::charge_amount( $saved_prices, $currency, CoinsnapBBF_Admin_Discount::get() );
+		if ( null === $amount ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Total amount must be greater than zero.', 'coinsnap-bitcoin-booking-form' ),
+			);
 		}
 
 		// ── 5. Build metadata ─────────────────────────────────────────────────── //
@@ -178,7 +209,7 @@ class CoinsnapBBF_Services_Payment_Service {
 			$result = self::create_btcpay_invoice(
 				$settings,
 				$form_id,
-				$amount,
+				(float) $amount,
 				$currency,
 				$email,
 				$success_url,
@@ -189,7 +220,7 @@ class CoinsnapBBF_Services_Payment_Service {
 			$result = self::create_coinsnap_invoice(
 				$settings,
 				$form_id,
-				$amount,
+				(float) $amount,
 				$currency,
 				$email,
 				$success_url,
@@ -201,6 +232,11 @@ class CoinsnapBBF_Services_Payment_Service {
 		// ── 7. Persist booking to custom DB table ─────────────────────────────── //
 
 		if ( $result['success'] && ! empty( $result['invoice_id'] ) ) {
+			$inst = ProviderFactory::make_instance();
+
+			// What the payment server must report as paid for this invoice: exactly what was sent.
+			InvoiceCheck::record( $inst, (string) $result['invoice_id'], $amount, $currency );
+
 			CoinsnapBBF_DB_Manager::insert_booking(
 				(string) $result['invoice_id'],
 				$form_id,
@@ -216,7 +252,6 @@ class CoinsnapBBF_Services_Payment_Service {
 			// ── 8. Also write a payment record to the shared PaymentTable ──────── //
 
 			global $wpdb;
-			$inst       = ProviderFactory::make_instance();
 			$table_name = PaymentTable::table_name( $inst, $wpdb );
 
 			$description = implode( ', ', array_column( $selected_products, 'description' ) );
@@ -242,9 +277,12 @@ class CoinsnapBBF_Services_Payment_Service {
 			);
 		}
 
-		// Attach the redirect URL to the response so the JS modal can redirect after polling confirms payment.
+		// Attach the redirect URL to the response so the JS modal can redirect after polling confirms payment,
+		// and the amount charged so the page shows exactly that figure.
 		if ( $result['success'] ) {
 			$result['redirect_url'] = $success_url;
+			$result['amount']       = $amount;
+			$result['currency']     = $currency;
 		}
 
 		return $result;

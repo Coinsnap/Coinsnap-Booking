@@ -10,8 +10,8 @@ declare(strict_types=1);
 namespace CoinsnapBBF\Rest;
 
 use CoinsnapBBF\CoinsnapBBF_Constants;
-use CoinsnapBBF\DB\CoinsnapBBF_DB_Manager;
 use CoinsnapBBF\Services\CoinsnapBBF_Services_Payment_Service;
+use CoinsnapBBF\Services\CoinsnapBBF_Services_Webhook_Handler;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory;
 use CoinsnapCore\Database\PaymentTable;
 use CoinsnapCore\Rest\WebhookHelper;
@@ -25,13 +25,23 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class CoinsnapBBF_Rest_Routes {
 
+	/** Invoices a visitor (IP address) may start per window; filter coinsnapbbf_create_rate_limit, 0 = off. */
+	private const CREATE_LIMIT = 10;
+
+	/** Window of that limit, in seconds. */
+	private const CREATE_WINDOW = 600;
+
+	/** The status poll asks the payment server about one invoice at most this often (seconds). */
+	private const POLL_API_INTERVAL = 5;
+
 	/**
 	 * Register all REST routes.
 	 *
 	 * @return void
 	 */
 	public static function register(): void {
-		// POST: create payment invoice.
+		// POST: create payment invoice. Public on purpose (visitors book without an account); the price
+		// comes from the form's saved data, and starts are limited per IP address.
 		register_rest_route(
 			CoinsnapBBF_Constants::REST_NAMESPACE,
 			CoinsnapBBF_Constants::REST_ROUTE_PAYMENT_CREATE,
@@ -49,29 +59,31 @@ class CoinsnapBBF_Rest_Routes {
 			)
 		);
 
-		// POST: Coinsnap webhook.
+		// POST: Coinsnap webhook. Public on purpose, but nothing runs unless the signature is valid
+		// (checked over the raw body by the core, rejections logged) and the running core is usable.
 		register_rest_route(
 			CoinsnapBBF_Constants::REST_NAMESPACE,
 			CoinsnapBBF_Constants::REST_ROUTE_WEBHOOK_COINSNAP,
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( __CLASS__, 'handle_coinsnap_webhook' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( __CLASS__, 'check_coinsnap_webhook' ),
 			)
 		);
 
-		// POST: BTCPay webhook.
+		// POST: BTCPay webhook (same rules).
 		register_rest_route(
 			CoinsnapBBF_Constants::REST_NAMESPACE,
 			CoinsnapBBF_Constants::REST_ROUTE_WEBHOOK_BTCPAY,
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( __CLASS__, 'handle_btcpay_webhook' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( __CLASS__, 'check_btcpay_webhook' ),
 			)
 		);
 
-		// GET: invoice status polling (used by the frontend modal).
+		// GET: invoice status polling (used by the frontend modal). Public on purpose: it answers only
+		// paid yes/no for an invoice id (a long random id the visitor got when starting the payment).
 		register_rest_route(
 			CoinsnapBBF_Constants::REST_NAMESPACE,
 			CoinsnapBBF_Constants::REST_ROUTE_INVOICE_STATUS,
@@ -90,6 +102,28 @@ class CoinsnapBBF_Rest_Routes {
 	}
 
 	/**
+	 * permission_callback of the Coinsnap webhook route.
+	 *
+	 * @param \WP_REST_Request $request REST request.
+	 * @return bool
+	 */
+	public static function check_coinsnap_webhook( $request ): bool {
+		return \coinsnapbbf_core_ok()
+			&& WebhookHelper::check_request( CoinsnapBBF_Util_Provider_Factory::make_instance(), 'coinsnap', $request );
+	}
+
+	/**
+	 * permission_callback of the BTCPay webhook route.
+	 *
+	 * @param \WP_REST_Request $request REST request.
+	 * @return bool
+	 */
+	public static function check_btcpay_webhook( $request ): bool {
+		return \coinsnapbbf_core_ok()
+			&& WebhookHelper::check_request( CoinsnapBBF_Util_Provider_Factory::make_instance(), 'btcpay', $request );
+	}
+
+	/**
 	 * POST /coinsnapbbf/v1/payment/create
 	 *
 	 * @param \WP_REST_Request $request REST request.
@@ -98,14 +132,24 @@ class CoinsnapBBF_Rest_Routes {
 	public static function create_payment( \WP_REST_Request $request ): \WP_REST_Response {
 		// No nonce check — public endpoint (permission_callback => __return_true).
 		// Nonce verification breaks when pages are served from cache with a stale wp_rest nonce.
-		// Security is enforced by the payment provider (Coinsnap / BTCPay).
+		// The browser decides nothing about the price (see the payment service).
 
 		// ── Honeypot check ───────────────────────────────────────────────────── //
 		// The honeypot field must be empty; bots fill it, humans do not.
 		// We return a fake success so bots cannot detect the check.
 		$honeypot = $request->get_param( 'bbf_website' );
-		if ( null !== $honeypot && '' !== (string) $honeypot ) {
+		if ( null !== $honeypot && '' !== (string) ( is_scalar( $honeypot ) ? $honeypot : 'x' ) ) {
 			return new \WP_REST_Response( array( 'success' => true ), 200 );
+		}
+
+		if ( ! self::create_allowed() ) {
+			return new \WP_REST_Response(
+				array(
+					'success' => false,
+					'message' => __( 'Too many booking attempts. Please try again in a few minutes.', 'coinsnap-bitcoin-booking-form' ),
+				),
+				429
+			);
 		}
 
 		$form_id   = absint( $request->get_param( 'form_id' ) );
@@ -120,133 +164,153 @@ class CoinsnapBBF_Rest_Routes {
 	}
 
 	/**
+	 * Count one invoice start for the visitor's IP address; false once the limit is reached.
+	 *
+	 * Only a hash of the address is kept, in a transient that expires with the window.
+	 *
+	 * @return bool
+	 */
+	private static function create_allowed(): bool {
+		$limit = (int) apply_filters( 'coinsnapbbf_create_rate_limit', self::CREATE_LIMIT );
+		if ( $limit <= 0 ) {
+			return true;
+		}
+		$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$key   = 'coinsnapbbf_rl_' . md5( wp_salt( 'nonce' ) . '|' . $ip . '|' . (string) intdiv( time(), self::CREATE_WINDOW ) );
+		$count = (int) get_transient( $key ) + 1;
+		set_transient( $key, $count, self::CREATE_WINDOW );
+		return $count <= $limit;
+	}
+
+	/**
 	 * GET /coinsnapbbf/v1/invoice/{invoice_id}/status
+	 *
+	 * Answers paid yes/no and nothing else. The payment server is asked only for an invoice this
+	 * plugin created and that is not paid yet, at most once every few seconds per invoice, and only
+	 * with a usable core. A paid answer from the API goes through the same fulfilment as the webhook
+	 * (CoinsnapBBF_Services_Webhook_Handler::process()), so poll and webhook fulfil once together.
 	 *
 	 * @param \WP_REST_Request $request REST request.
 	 * @return \WP_REST_Response
 	 */
 	public static function check_invoice_status( \WP_REST_Request $request ): \WP_REST_Response {
-		$invoice_id = $request->get_param( 'invoice_id' );
+		$invoice_id = (string) $request->get_param( 'invoice_id' );
+		$not_paid   = new \WP_REST_Response( array( 'success' => true, 'data' => array( 'paid' => false ) ), 200 );
+
+		if ( '' === $invoice_id || ! \coinsnapbbf_core_ok() ) {
+			return $not_paid;
+		}
 
 		global $wpdb;
 		$inst       = CoinsnapBBF_Util_Provider_Factory::make_instance();
 		$table_name = PaymentTable::table_name( $inst, $wpdb );
 
-		$cache_key  = 'payment_status_' . md5( $invoice_id );
-		$cached     = wp_cache_get( $cache_key, 'coinsnapbbf' );
-		$status     = ( false !== $cached ) ? $cached : null;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- must be current; a cached "unpaid" would ask the API again.
+		$row = $wpdb->get_row(
+			$wpdb->prepare(
+				'SELECT payment_status, payment_provider FROM %i WHERE payment_invoice_id = %s',
+				$table_name,
+				$invoice_id
+			),
+			ARRAY_A
+		);
 
-		if ( false === $cached ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom shared table, no WP abstraction available.
-			$status = $wpdb->get_var(
-				$wpdb->prepare(
-					'SELECT payment_status FROM %i WHERE payment_invoice_id = %s',
-					$table_name,
-					$invoice_id
-				)
-			);
-			wp_cache_set( $cache_key, (string) $status, 'coinsnapbbf', 60 );
+		if ( ! is_array( $row ) ) {
+			return $not_paid; // Not an invoice of this plugin: the payment server is not asked.
+		}
+		if ( 'paid' === $row['payment_status'] ) {
+			return new \WP_REST_Response( array( 'success' => true, 'data' => array( 'paid' => true ) ), 200 );
+		}
+		if ( ! in_array( $row['payment_status'], array( 'unpaid', 'failed' ), true ) ) {
+			return $not_paid;
 		}
 
-		// DB already shows paid — return immediately.
-		if ( 'paid' === $status || 'settled' === $status ) {
-			return new \WP_REST_Response(
-				array( 'success' => true, 'data' => array( 'paid' => true ) ),
-				200
-			);
+		$throttle = 'coinsnapbbf_poll_' . md5( $invoice_id );
+		if ( false !== get_transient( $throttle ) ) {
+			return $not_paid;
 		}
+		set_transient( $throttle, 1, self::POLL_API_INTERVAL );
 
-		// DB says unpaid (or record missing) — ask the provider API directly.
-		// This covers: localhost without ngrok, webhook delivery failures, etc.
 		try {
-			$provider       = CoinsnapBBF_Util_Provider_Factory::create();
-			$api_result     = $provider->check_invoice_status( $invoice_id );
-			$api_paid       = ! empty( $api_result['paid'] );
-			$api_status_raw = $api_result['status'] ?? 'unknown';
-		} catch ( \Exception $e ) {
-			$api_paid       = false;
-			$api_status_raw = 'error';
+			$provider   = \CoinsnapCore\Util\ProviderFactory::create( $inst, 'btcpay' === $row['payment_provider'] ? 'btcpay' : 'coinsnap' );
+			$api_result = $provider->check_invoice_status( $invoice_id );
+		} catch ( \Throwable $e ) {
+			return $not_paid;
 		}
+		$api_paid = ! empty( $api_result['paid'] ) && empty( $api_result['retry'] );
 
 		if ( $api_paid ) {
-			// Update both tables so future polls hit the fast DB path.
-			CoinsnapBBF_DB_Manager::update_status( $invoice_id, 'settled' );
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- write; cache invalidated below.
-			$wpdb->update(
-				$table_name,
-				array(
-					'payment_status' => 'paid',
-					'updated_at'     => current_time( 'mysql' ),
-				),
-				array( 'payment_invoice_id' => $invoice_id )
-			);
-			wp_cache_delete( 'payment_status_' . md5( $invoice_id ), 'coinsnapbbf' );
-
-			// Trigger the same hooks that the webhook handler would fire,
-			// so merchant email and any other listeners still run.
-			do_action( 'coinsnapbbf_coinsnap_webhook', array(
-				'invoice_id' => $invoice_id,
-				'paid'       => true,
-				'type'       => 'InvoiceSettled',
-				'metadata'   => array(),
-			) );
+			CoinsnapBBF_Services_Webhook_Handler::process( $invoice_id, true );
 		}
 
-		return new \WP_REST_Response(
-			array( 'success' => true, 'data' => array( 'paid' => $api_paid ) ),
-			200
-		);
+		return new \WP_REST_Response( array( 'success' => true, 'data' => array( 'paid' => $api_paid ) ), 200 );
 	}
 
 	/**
-	 * POST /coinsnapbbf/v1/webhook/coinsnap
+	 * POST /coinsnapbbf/v1/webhook/coinsnap (signature already checked in permission_callback).
 	 *
 	 * @param \WP_REST_Request $request REST request.
 	 * @return \WP_REST_Response
 	 */
 	public static function handle_coinsnap_webhook( \WP_REST_Request $request ): \WP_REST_Response {
-		$instance = CoinsnapBBF_Util_Provider_Factory::make_instance();
-
-		if ( ! WebhookHelper::verify_coinsnap_signature( $instance ) ) {
-			return new \WP_REST_Response( array( 'success' => false, 'message' => 'Invalid signature.' ), 401 );
-		}
-
-		$body   = json_decode( $request->get_body(), true );
-		$parsed = WebhookHelper::parse_webhook( 'coinsnap', is_array( $body ) ? $body : array() );
-
-		/**
-		 * Fires after a Coinsnap webhook is received and verified.
-		 *
-		 * @param array $parsed { invoice_id, paid, type, metadata }
-		 */
-		do_action( 'coinsnapbbf_coinsnap_webhook', $parsed );
-
-		return new \WP_REST_Response( array( 'success' => true ), 200 );
+		return self::handle_webhook( 'coinsnap', $request );
 	}
 
 	/**
-	 * POST /coinsnapbbf/v1/webhook/btcpay
+	 * POST /coinsnapbbf/v1/webhook/btcpay (signature already checked in permission_callback).
 	 *
 	 * @param \WP_REST_Request $request REST request.
 	 * @return \WP_REST_Response
 	 */
 	public static function handle_btcpay_webhook( \WP_REST_Request $request ): \WP_REST_Response {
-		$instance = CoinsnapBBF_Util_Provider_Factory::make_instance();
+		return self::handle_webhook( 'btcpay', $request );
+	}
 
-		if ( ! WebhookHelper::verify_btcpay_signature( $instance ) ) {
-			return new \WP_REST_Response( array( 'success' => false, 'message' => 'Invalid signature.' ), 401 );
+	/**
+	 * Take only the invoice id from the body, ask the API, act once.
+	 *
+	 * @param string            $provider 'coinsnap' or 'btcpay'.
+	 * @param \WP_REST_Request $request  REST request.
+	 * @return \WP_REST_Response
+	 */
+	private static function handle_webhook( string $provider, \WP_REST_Request $request ): \WP_REST_Response {
+		$instance = CoinsnapBBF_Util_Provider_Factory::make_instance();
+		$body     = json_decode( $request->get_body(), true );
+		// parse_webhook() asks the API whether the invoice pays one of this plugin's payment rows
+		// (Settled, created here, recorded amount and currency) and logs the outcome.
+		$parsed = WebhookHelper::parse_webhook( $provider, is_array( $body ) ? $body : array(), $instance );
+
+		if ( ! empty( $parsed['retry'] ) ) {
+			// The API could not be asked: a 503 makes the payment server send the webhook again.
+			return new \WP_REST_Response( array( 'received' => false ), 503 );
 		}
 
-		$body   = json_decode( $request->get_body(), true );
-		$parsed = WebhookHelper::parse_webhook( 'btcpay', is_array( $body ) ? $body : array() );
+		$api_status = '';
+		if ( empty( $parsed['paid'] ) && '' !== $parsed['invoice_id']
+			&& in_array( $parsed['type'], array( 'Expired', 'Invalid', 'InvoiceExpired', 'InvoiceInvalid' ), true ) ) {
+			// The body only says what to look at; whether the invoice expired comes from the API.
+			try {
+				$status = \CoinsnapCore\Util\ProviderFactory::create( $instance, $provider )->check_invoice_status( $parsed['invoice_id'] );
+			} catch ( \Throwable $e ) {
+				$status = array( 'retry' => true );
+			}
+			if ( ! empty( $status['retry'] ) ) {
+				return new \WP_REST_Response( array( 'received' => false ), 503 );
+			}
+			$api_status = (string) ( $status['status'] ?? '' );
+		}
+
+		CoinsnapBBF_Services_Webhook_Handler::process( (string) $parsed['invoice_id'], ! empty( $parsed['paid'] ), $api_status );
 
 		/**
-		 * Fires after a BTCPay webhook is received and verified.
+		 * Fires after a webhook was verified and applied. 'paid' comes from the payment server's API;
+		 * 'metadata' is the raw request body and must not be trusted. Retries and replays fire it again:
+		 * use coinsnapbbf_booking_settled to act once on a payment.
 		 *
-		 * @param array $parsed { invoice_id, paid, type, metadata }
+		 * @param array $parsed { invoice_id, paid, retry, type, metadata }
 		 */
-		do_action( 'coinsnapbbf_btcpay_webhook', $parsed );
+		do_action( 'coinsnapbbf_' . $provider . '_webhook', $parsed );
 
-		return new \WP_REST_Response( array( 'success' => true ), 200 );
+		return new \WP_REST_Response( array( 'received' => true ), 200 );
 	}
 }
