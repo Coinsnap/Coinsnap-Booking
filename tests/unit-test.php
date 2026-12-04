@@ -240,8 +240,10 @@ $t_row( 'OLD2', 30, 'pending', 'unpaid', 9 );
 $t_row( 'OLD3', 1, 'settled', 'paid', 20 );
 $t_row( 'OLD4', 1, 'pending', 'pending', 0.00012345, 'BTC' );
 $t_row( 'OLD5', 50, 'expired', 'expired', 5 );
+// The amount record of an invoice (amount and currency; core 1.3.0 also stores the time, 't').
 $rec = function ( $id ) {
-	return get_option( 'coinsnap_core_inv_' . md5( 'coinsnapbbf_settings|' . $id ) );
+	$r = get_option( 'coinsnap_core_inv_' . md5( 'coinsnapbbf_settings|' . $id ) );
+	return is_array( $r ) ? array_intersect_key( $r, array( 'amount' => 1, 'currency' => 1 ) ) : $r;
 };
 t_boot();
 t_ok( 'the discount was copied into coinsnapbbf_discount', array( 'enabled' => true, 'type' => 'fixed', 'value' => 2.5 ) === get_option( Discount::OPTION ) );
@@ -720,11 +722,11 @@ foreach ( (array) ( $installed['packages'] ?? array() ) as $p ) {
 		$inst_pkg = $p;
 	}
 }
-t_ok( 'composer.lock pins coinsnap/coinsnap-core 1.2.0', '1.2.0' === ( $lock_pkg['version'] ?? null ) );
+t_ok( 'composer.lock pins coinsnap/coinsnap-core 1.3.0', '1.3.0' === ( $lock_pkg['version'] ?? null ) );
 t_ok( 'vendor/composer/installed.json has the same version and commit as the lock', $lock_pkg && $inst_pkg && $lock_pkg['version'] === $inst_pkg['version'] && $lock_pkg['dist']['reference'] === $inst_pkg['dist']['reference'] );
 preg_match( '/^[ \t\/*#@]*Version:\s*(\S+)/mi', (string) file_get_contents( $root . '/vendor/coinsnap/coinsnap-core/coinsnap-core.php' ), $vm );
-t_ok( 'the bundled coinsnap-core.php says Version: 1.2.0', '1.2.0' === ( $vm[1] ?? null ) );
-t_ok( 'the running core is the bundled 1.2.0', '1.2.0' === coinsnap_core_active()['version'] && false === coinsnap_core_active()['legacy'] );
+t_ok( 'the bundled coinsnap-core.php says Version: 1.3.0', '1.3.0' === ( $vm[1] ?? null ) );
+t_ok( 'the running core is the bundled 1.3.0', '1.3.0' === coinsnap_core_active()['version'] && false === coinsnap_core_active()['legacy'] );
 t_ok( 'the old hand-copied flat core is gone', ! file_exists( $root . '/vendor/coinsnap-core.php' ) && ! file_exists( $root . '/vendor/src' ) && ! file_exists( $root . '/vendor/assets' ) );
 $out = array();
 exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __DIR__ . '/core-bundle-test.php' ) . ' 2>&1', $out, $code );

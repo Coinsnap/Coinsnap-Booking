@@ -2,7 +2,7 @@
   "name": "coinsnap/bitcoin-booking-form",
   "type": "wordpress-plugin",
   "license": "GPL-2.0-or-later",
-  "require": { "php": ">=7.4", "coinsnap/coinsnap-core": "1.2.0" },
+  "require": { "php": ">=7.4", "coinsnap/coinsnap-core": "1.3.0" },
   "repositories": [ { "type": "vcs", "url": "https://github.com/Coinsnap/coinsnap-core" } ],
   "config": { "preferred-install": "dist", "optimize-autoloader": false }
 }

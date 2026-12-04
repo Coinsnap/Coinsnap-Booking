@@ -92,7 +92,7 @@ function rrmdir( string $dir ): void {
 
 // composer.json
 $composer = read_json( $root . '/composer.json' );
-t( "composer.json requires coinsnap/coinsnap-core exactly '1.2.0'", '1.2.0' === ( $composer['require']['coinsnap/coinsnap-core'] ?? null ) );
+t( "composer.json requires coinsnap/coinsnap-core exactly '1.3.0'", '1.3.0' === ( $composer['require']['coinsnap/coinsnap-core'] ?? null ) );
 t( 'composer.json has no autoload key', is_array( $composer ) && ! array_key_exists( 'autoload', $composer ) );
 t( "composer.json config preferred-install is 'dist'", 'dist' === ( $composer['config']['preferred-install'] ?? null ) );
 
@@ -104,7 +104,7 @@ foreach ( (array) ( $lock['packages'] ?? array() ) as $package ) {
 		$lock_version = (string) ( $package['version'] ?? '' );
 	}
 }
-t( "composer.lock has coinsnap/coinsnap-core at version '1.2.0'", '1.2.0' === $lock_version );
+t( "composer.lock has coinsnap/coinsnap-core at version '1.3.0'", '1.3.0' === $lock_version );
 
 // The installed copy.
 $bootstrap = $root . '/' . $include;
