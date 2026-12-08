@@ -14,13 +14,67 @@
 	'use strict';
 
 	/**
-	 * Format a float to a locale-aware price string (2 decimal places).
+	 * Decimals of the form currency (set by the server: 0 for SATS/JPY, 8 for BTC, else 2).
 	 *
-	 * @param {number} value
+	 * @param {jQuery} $wrap
+	 * @returns {number}
+	 */
+	function decimalsOf( $wrap ) {
+		var d = parseInt( $wrap.data( 'decimals' ), 10 );
+		return isNaN( d ) ? 2 : d;
+	}
+
+	/**
+	 * Format an amount in minor units with thousands separators.
+	 *
+	 * @param {number} minor
+	 * @param {number} decimals
 	 * @returns {string}
 	 */
-	function formatPrice( value ) {
-		return parseFloat( value ).toFixed( 2 ).replace( /\B(?=(\d{3})+(?!\d))/g, ',' );
+	function formatMinor( minor, decimals ) {
+		var unit  = Math.pow( 10, decimals );
+		var whole = Math.floor( minor / unit );
+		var out   = String( whole ).replace( /\B(?=(\d{3})+(?!\d))/g, ',' );
+		if ( decimals > 0 ) {
+			var frac = String( minor - whole * unit );
+			while ( frac.length < decimals ) {
+				frac = '0' + frac;
+			}
+			out += '.' + frac;
+		}
+		return out;
+	}
+
+	/**
+	 * Display only: mirrors CoinsnapBBF_Util_Pricing::charge_amount() (PHP), which decides the amount.
+	 * Every input is an integer the server computed (prices in minor units, discount in basis points or
+	 * minor units), so the result is the same integer PHP computes. Returns { regular, charged } in
+	 * minor units, or null when nothing can be charged.
+	 *
+	 * @param {number[]} minors   Prices of the ticked products, in minor units.
+	 * @param {Object}   discount { type: 'none'|'percentage'|'fixed', bp, off }
+	 * @returns {?{regular: number, charged: number}}
+	 */
+	function chargeMinor( minors, discount ) {
+		var total = 0;
+		for ( var i = 0; i < minors.length; i++ ) {
+			var m = parseInt( minors[ i ], 10 );
+			if ( isNaN( m ) || m < 0 ) {
+				return null;
+			}
+			total += m;
+		}
+		if ( total <= 0 ) {
+			return null;
+		}
+		var off = 0;
+		if ( discount.type === 'percentage' ) {
+			off = Math.floor( ( total * ( parseInt( discount.bp, 10 ) || 0 ) + 5000 ) / 10000 );
+		} else if ( discount.type === 'fixed' ) {
+			off = parseInt( discount.off, 10 ) || 0;
+		}
+		// A discount that is not smaller than the total is not applied (same rule as PHP).
+		return { regular: total, charged: ( off > 0 && off < total ) ? total - off : total };
 	}
 
 	/**
@@ -29,39 +83,57 @@
 	 * @param {jQuery} $wrap  The .coinsnapbbf-form-wrap element.
 	 */
 	function recalcTotal( $wrap ) {
-		var total = 0;
-
+		var minors = [];
 		$wrap.find( '.coinsnapbbf-product-control:checked' ).each( function () {
-			total += parseFloat( $( this ).data( 'price' ) ) || 0;
+			minors.push( $( this ).data( 'minor' ) );
 		} );
 
 		var currency = $wrap.data( 'currency' ) || '';
+		var decimals = decimalsOf( $wrap );
+		var discount = {
+			type: String( $wrap.data( 'discount-type' ) || 'none' ),
+			bp: $wrap.data( 'discount-bp' ),
+			off: $wrap.data( 'discount-off' )
+		};
+		var amounts = chargeMinor( minors, discount );
+		var regular = amounts ? amounts.regular : 0;
 
-		$wrap.find( '.coinsnapbbf-total-value' ).text( formatPrice( total ) + ' ' + currency );
+		$wrap.find( '.coinsnapbbf-total-value' ).text( formatMinor( regular, decimals ) + ' ' + currency );
 
 		// Visual emphasis when something is selected.
-		$wrap.find( '.coinsnapbbf-total-bar' ).toggleClass( 'has-total', total > 0 );
+		$wrap.find( '.coinsnapbbf-total-bar' ).toggleClass( 'has-total', regular > 0 );
 
-		// Bitcoin Discount box.
+		// Bitcoin Discount box: regular price and the price that will be charged.
 		var $discountBox = $wrap.find( '.coinsnapbbf-discount-box' );
 		if ( $discountBox.length && $wrap.data( 'discount-enabled' ) === 1 ) {
-			if ( total > 0 ) {
-				var discountType  = $wrap.data( 'discount-type' );
-				var discountValue = parseFloat( $wrap.data( 'discount-value' ) ) || 0;
-				var btcPrice;
-
-				if ( discountType === 'percentage' ) {
-					btcPrice = total * ( 1 - discountValue / 100 );
-				} else {
-					btcPrice = Math.max( 0, total - discountValue );
-				}
-
-				$discountBox.find( '.coinsnapbbf-discount-regular-price' ).text( formatPrice( total ) + ' ' + currency );
-				$discountBox.find( '.coinsnapbbf-discount-btc-price' ).text( formatPrice( btcPrice ) + ' ' + currency );
+			if ( amounts ) {
+				$discountBox.find( '.coinsnapbbf-discount-regular-price' ).text( formatMinor( amounts.regular, decimals ) + ' ' + currency );
+				$discountBox.find( '.coinsnapbbf-discount-btc-price' ).text( formatMinor( amounts.charged, decimals ) + ' ' + currency );
 				$discountBox.show();
 			} else {
 				$discountBox.hide();
 			}
+		}
+	}
+
+	/**
+	 * Show the amount the server charged (it decides; the page only displays).
+	 *
+	 * @param {jQuery} $wrap
+	 * @param {string} amount   Decimal string from the server.
+	 * @param {string} currency
+	 */
+	function showCharged( $wrap, amount, currency ) {
+		if ( typeof amount !== 'string' || ! /^\d+(\.\d+)?$/.test( amount ) ) {
+			return;
+		}
+		var parts = amount.split( '.' );
+		var text  = parts[ 0 ].replace( /\B(?=(\d{3})+(?!\d))/g, ',' ) + ( parts[ 1 ] ? '.' + parts[ 1 ] : '' ) + ' ' + ( currency || '' );
+		var $box  = $wrap.find( '.coinsnapbbf-discount-box' );
+		if ( $box.length && $box.is( ':visible' ) ) {
+			$box.find( '.coinsnapbbf-discount-btc-price' ).text( text );
+		} else {
+			$wrap.find( '.coinsnapbbf-total-value' ).text( text );
 		}
 	}
 
@@ -206,10 +278,13 @@
 		var nonce    = $wrap.data( 'nonce' );
 		var formId   = $wrap.data( 'form-id' );
 
-		// Collect selected product prices.
+		// Collect the selected products by their index in the saved form (the server looks up name and price).
+		// With each index goes the product's key, so the server can tell when the form changed since this page loaded.
 		var products = [];
+		var keys     = [];
 		$wrap.find( '.coinsnapbbf-product-control:checked' ).each( function () {
-			products.push( parseFloat( $( this ).data( 'price' ) ) || 0 );
+			products.push( parseInt( $( this ).val(), 10 ) );
+			keys.push( String( $( this ).attr( 'data-key' ) || '' ) ); // attr(): .data() would turn a key like "1e5…" into a number
 		} );
 
 		// Client-side validation.
@@ -245,11 +320,14 @@
 				bbf_email   : email,
 				bbf_notes   : $.trim( $form.find( '[name="bbf_notes"]' ).val() ),
 				bbf_website : $form.find( '[name="bbf_website"]' ).val(), // honeypot
-				bbf_products: products,
+				bbf_product_ids: products,
+				bbf_product_keys: keys,
 			} ),
 		} )
 		.done( function ( response ) {
 			if ( response && response.success && response.payment_url && response.invoice_id ) {
+				showCharged( $wrap, response.amount, response.currency );
+
 				// Open the payment page inside an iframe modal.
 				var modal = createModal();
 				modal.frame.src = response.payment_url;
@@ -268,8 +346,6 @@
 		.fail( function ( jqXHR ) {
 			var resp = jqXHR.responseJSON;
 			var msg  = ( resp && resp.message ) ? resp.message : 'Payment could not be initiated. Please try again.';
-			// eslint-disable-next-line no-console
-			console.error( 'Coinsnap BBF payment error:', jqXHR.status, resp );
 			showError( $wrap, msg );
 			setLoading( $btn, false );
 		} );

@@ -387,7 +387,7 @@ class CoinsnapBBF_Admin_Bookings_Page {
 						<?php self::render_products_cell( is_array( $row['products'] ) ? $row['products'] : array() ); ?>
 					</td>
 					<td>
-						<strong><?php echo esc_html( number_format( (float) $row['amount'], 2 ) ); ?></strong>
+						<strong><?php echo esc_html( number_format( (float) $row['amount'], \CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing::decimals( (string) $row['currency'] ) ) ); ?></strong>
 						<span style="color:#50575e;"><?php echo esc_html( $row['currency'] ); ?></span>
 					</td>
 					<td>

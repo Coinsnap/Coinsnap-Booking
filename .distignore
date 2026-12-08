@@ -1,0 +1,10 @@
+# Left out of release builds made with `wp dist-archive` or a deploy action that reads this file.
+# Nothing in the plugin reads these at runtime; vendor/ stays in.
+/.git
+/.gitattributes
+/.distignore
+/.superpowers
+/tests
+/docker-evidence
+/composer.json
+/composer.lock

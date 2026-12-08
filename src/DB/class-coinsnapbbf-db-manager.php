@@ -30,16 +30,17 @@ if ( ! defined( 'ABSPATH' ) ) {
  *   customer_email VARCHAR(255)
  *   customer_notes TEXT
  *   products       LONGTEXT             – JSON-encoded selected product details
- *   amount         DECIMAL(12,4)        – total fiat amount
+ *   amount         DECIMAL(20,8)        – amount charged, in the form currency (8 decimals for BTC)
  *   currency       VARCHAR(10)          – ISO currency code
  *   provider       VARCHAR(50)          – coinsnap | btcpay
+ *   merchant_mailed TINYINT             – merchant e-mail: 0 not sent, 2 being sent, 1 sent (or nobody to send to)
  *   created_at     DATETIME
  *   updated_at     DATETIME
  */
 class CoinsnapBBF_DB_Manager {
 
 	/** Current schema version stored in WP options. */
-	private const SCHEMA_VERSION     = 1;
+	private const SCHEMA_VERSION     = 3;
 	private const SCHEMA_OPTION_KEY  = 'coinsnapbbf_db_version';
 
 	/**
@@ -56,9 +57,10 @@ class CoinsnapBBF_DB_Manager {
 	 * Create or upgrade the bookings table.
 	 * Called on plugin activation via register_activation_hook().
 	 *
+	 * @param bool $store_version False when the caller stores the schema version itself, after its own steps.
 	 * @return void
 	 */
-	public static function install(): void {
+	public static function install( bool $store_version = true ): void {
 		global $wpdb;
 
 		$table           = self::table_name();
@@ -74,9 +76,10 @@ class CoinsnapBBF_DB_Manager {
   customer_email varchar(255) NOT NULL DEFAULT '',
   customer_notes text NOT NULL,
   products longtext NOT NULL,
-  amount decimal(12,4) NOT NULL DEFAULT '0.0000',
+  amount decimal(20,8) NOT NULL DEFAULT '0.00000000',
   currency varchar(10) NOT NULL DEFAULT 'EUR',
   provider varchar(50) NOT NULL DEFAULT 'coinsnap',
+  merchant_mailed tinyint(1) NOT NULL DEFAULT 0,
   created_at datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   updated_at datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
   PRIMARY KEY  (id),
@@ -88,7 +91,98 @@ class CoinsnapBBF_DB_Manager {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		dbDelta( $sql );
 
+		if ( $store_version ) {
+			update_option( self::SCHEMA_OPTION_KEY, self::SCHEMA_VERSION );
+		}
+	}
+
+	/**
+	 * Bring the table to the current schema when the stored version is older (no core needed).
+	 * Moving to version 3 adds merchant_mailed; bookings settled before it are marked as mailed,
+	 * so a webhook retry for an old invoice never sends its merchant e-mail again.
+	 *
+	 * @return void
+	 */
+	public static function maybe_upgrade(): void {
+		$stored = (int) get_option( self::SCHEMA_OPTION_KEY, 0 );
+		if ( $stored >= self::SCHEMA_VERSION ) {
+			return;
+		}
+		// The version is stored last: a request that dies half-way, or a database that refused the new
+		// column, leaves the old version in place and the next request runs the whole step again.
+		self::install( false );
+		if ( $stored > 0 && $stored < 3 ) {
+			global $wpdb;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- one-time migration.
+			$marked = $wpdb->query( $wpdb->prepare( "UPDATE %i SET merchant_mailed = 1 WHERE status = 'settled'", self::table_name() ) );
+			if ( false === $marked ) {
+				return;
+			}
+		}
 		update_option( self::SCHEMA_OPTION_KEY, self::SCHEMA_VERSION );
+	}
+
+	/**
+	 * Set a booking settled unless it already is (a paid invoice; never moves a booking back).
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @return bool True if the row changed.
+	 */
+	public static function settle( string $invoice_id ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- single conditional write.
+		$changed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE %i SET status = 'settled', updated_at = %s WHERE invoice_id = %s AND status <> 'settled'",
+				self::table_name(),
+				current_time( 'mysql' ),
+				$invoice_id
+			)
+		);
+		wp_cache_delete( 'booking_invoice_' . md5( $invoice_id ), 'coinsnapbbf' );
+		return 1 === $changed;
+	}
+
+	/**
+	 * Claim the merchant e-mail of a settled booking: 0 -> 2 in one statement, so only one request
+	 * (webhook, retry or poll) gets true.
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @return bool
+	 */
+	public static function claim_mail( string $invoice_id ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- atomic claim.
+		$changed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE %i SET merchant_mailed = 2 WHERE invoice_id = %s AND status = 'settled' AND merchant_mailed = 0",
+				self::table_name(),
+				$invoice_id
+			)
+		);
+		return 1 === $changed;
+	}
+
+	/**
+	 * After a claimed e-mail: 1 when it was handed to wp_mail() (or there is nobody to send it to),
+	 * back to 0 when wp_mail() failed, so the next webhook retry or poll tries again.
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @param bool   $sent       Whether it is done.
+	 * @return void
+	 */
+	public static function finish_mail( string $invoice_id, bool $sent ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- single conditional write.
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE %i SET merchant_mailed = %d WHERE invoice_id = %s AND merchant_mailed = 2',
+				self::table_name(),
+				$sent ? 1 : 0,
+				$invoice_id
+			)
+		);
+		wp_cache_delete( 'booking_invoice_' . md5( $invoice_id ), 'coinsnapbbf' );
 	}
 
 	/**
@@ -100,7 +194,7 @@ class CoinsnapBBF_DB_Manager {
 	 * @param string $customer_email Buyer email address.
 	 * @param string $customer_notes Optional notes from the buyer.
 	 * @param array  $products       Selected product details (article_number, description, fiat_price).
-	 * @param float  $amount         Total fiat amount.
+	 * @param string $amount         Amount charged, as sent to the payment server (decimal string).
 	 * @param string $currency       ISO currency code.
 	 * @param string $provider       'coinsnap' | 'btcpay'.
 	 * @return bool True on success.
@@ -112,7 +206,7 @@ class CoinsnapBBF_DB_Manager {
 		string $customer_email,
 		string $customer_notes,
 		array $products,
-		float $amount,
+		string $amount,
 		string $currency,
 		string $provider
 	): bool {
@@ -137,7 +231,7 @@ class CoinsnapBBF_DB_Manager {
 				'created_at'     => $now,
 				'updated_at'     => $now,
 			),
-			array( '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%f', '%s', '%s', '%s', '%s' )
+			array( '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
 		);
 
 		return false !== $result;
@@ -214,6 +308,36 @@ class CoinsnapBBF_DB_Manager {
 
 		// $wpdb->update returns false on error, 0 when no rows matched (not an error).
 		return false !== $result;
+	}
+
+	/**
+	 * Change a booking's status only while it is still pending (non-paid payment events).
+	 *
+	 * @param string $invoice_id Gateway invoice ID.
+	 * @param string $status     New status: 'expired' | 'cancelled'.
+	 * @return bool True if the row changed.
+	 */
+	public static function update_status_if_pending( string $invoice_id, string $status ): bool {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- custom table, no WP abstraction available.
+		$result = $wpdb->update(
+			self::table_name(),
+			array(
+				'status'     => $status,
+				'updated_at' => current_time( 'mysql' ),
+			),
+			array(
+				'invoice_id' => $invoice_id,
+				'status'     => 'pending',
+			),
+			array( '%s', '%s' ),
+			array( '%s', '%s' )
+		);
+
+		wp_cache_delete( 'booking_invoice_' . md5( $invoice_id ), 'coinsnapbbf' );
+
+		return 1 === $result;
 	}
 
 	/**

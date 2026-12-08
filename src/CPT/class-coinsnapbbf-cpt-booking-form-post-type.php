@@ -219,16 +219,29 @@ class CoinsnapBBF_CPT_Booking_Form_Post_Type {
 			return;
 		}
 
-		// Register coinsnap-core admin CSS (provides csc-card, csc-field-row etc.).
-		if ( ! wp_style_is( 'coinsnap-core-admin', 'registered' ) ) {
-			wp_register_style( 'coinsnap-core-admin', COINSNAP_CORE_PLUGIN_URL . 'assets/css/admin.css', array(), COINSNAP_CORE_VERSION );
+		// Register coinsnap-core admin CSS (provides csc-card, csc-field-row etc.) from the running core copy.
+		$core = \coinsnapbbf_core_assets();
+		$deps = array();
+		if ( '' !== $core['url'] ) {
+			if ( ! wp_style_is( 'coinsnap-core-admin', 'registered' ) ) {
+				wp_register_style( 'coinsnap-core-admin', $core['url'] . 'assets/css/admin.css', array(), $core['version'] );
+			}
+			wp_enqueue_style( 'coinsnap-core-admin' );
+			$deps = array( 'coinsnap-core-admin' );
 		}
-		wp_enqueue_style( 'coinsnap-core-admin' );
+
+		// The plugin's own additions to the core styles (number inputs), after the core's.
+		wp_enqueue_style(
+			'coinsnapbbf-admin',
+			COINSNAPBBF_PLUGIN_URL . 'assets/css/admin-style.css',
+			$deps,
+			COINSNAPBBF_VERSION
+		);
 
 		wp_enqueue_style(
 			'coinsnapbbf-admin-products',
 			COINSNAPBBF_PLUGIN_URL . 'assets/css/admin-products.css',
-			array( 'coinsnap-core-admin' ),
+			array( 'coinsnapbbf-admin' ),
 			COINSNAPBBF_VERSION
 		);
 
