@@ -28,7 +28,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // plugins_loaded or later only, so that every plugin has registered its copy before the choice is made.
 require_once __DIR__ . '/vendor/coinsnap/coinsnap-core/coinsnap-core.php';
 
-if ( ! defined( 'COINSNAPBBF_REFERRAL_CODE' ) ) { define( 'COINSNAPBBF_REFERRAL_CODE', 'D85536' ); }
+if ( ! defined( 'COINSNAPBBF_REFERRAL_CODE' ) ) { define( 'COINSNAPBBF_REFERRAL_CODE', 'D2HBK8' ); }
 if ( ! defined( 'COINSNAPBBF_VERSION' ) ) { define( 'COINSNAPBBF_VERSION', '1.0.0' ); }
 if ( ! defined( 'COINSNAPBBF_PHP_VERSION' ) ) { define( 'COINSNAPBBF_PHP_VERSION', '7.4' ); }
 if ( ! defined( 'COINSNAP_CURRENCIES' ) ) { define( 'COINSNAP_CURRENCIES', array( 'EUR', 'USD', 'SATS', 'BTC', 'CAD', 'JPY', 'GBP', 'CHF', 'RUB' ) ); }
