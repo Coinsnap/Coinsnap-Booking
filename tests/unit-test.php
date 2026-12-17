@@ -343,7 +343,24 @@ t_form( 12, 'BTC', array( '0.0005' ) );
 t_create_route( 'INVB' );
 t_create( array( 'form_id' => 12, 'bbf_name' => 'Bea', 'bbf_email' => 'bea@example.test', 'bbf_products' => array( 0.0005 ) ) );
 $sentb = t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/invoices' );
-t_ok( 'BTC form: 0.00045 BTC sent and recorded', array( 'amount' => '0.00045000', 'currency' => 'BTC' ) === $rec( 'INVB' ) && 0.00045 === end( $sentb )['body']['amount'] );
+// Core's create_invoice() has no unit below 1 BTC: the same amount goes out in SATS, and that is what is checked later.
+t_ok( 'BTC form: 0.00045 BTC is sent as 45000 SATS and recorded as such', array( 'amount' => '45000', 'currency' => 'SATS' ) === $rec( 'INVB' ) && 45000 === end( $sentb )['body']['amount'] && 'SATS' === end( $sentb )['body']['currency'] );
+t_ok( 'BTC form: the booking and the page keep the amount in BTC', 'BTC' === $db->t_booking( 'INVB' )['currency'] && 0.00045 === (float) $db->t_booking( 'INVB' )['amount'] );
+t_ok( 'core units: EUR in cents, SATS as they are, BTC as sats, JPY times 100 (core divides every non-Bitcoin currency by 100)',
+	array( 1395, 'EUR', '13.95' ) === Pricing::core_amount( '13.95', 'EUR' )
+	&& array( 1890, 'SATS', '1890' ) === Pricing::core_amount( '1890', 'SATS' )
+	&& array( 45000, 'SATS', '45000' ) === Pricing::core_amount( '0.00045000', 'BTC' )
+	&& array( 50000, 'JPY', '500' ) === Pricing::core_amount( '500', 'JPY' ) );
+t_form( 13, 'JPY', array( '500' ) );
+t_create_route( 'INVJ' );
+t_create( array( 'form_id' => 13, 'bbf_name' => 'Jun', 'bbf_email' => 'jun@example.test', 'bbf_products' => array( 500 ) ) );
+$sentj = t_requests( 'POST https://coinsnap.test/api/v1/stores/STORE/invoices' );
+t_ok( 'JPY form: 10% off 500 is 450 JPY, sent and recorded as 450', 450 == end( $sentj )['body']['amount'] && 'JPY' === end( $sentj )['body']['currency'] && array( 'amount' => '450', 'currency' => 'JPY' ) === $rec( 'INVJ' ) );
+// What core's provider sends for a booking: the same fields as before the move to core.
+$first = $sent[0]['body'] ?? array();
+t_ok( 'invoice: buyer e-mail, referral code and Lightning as the default method', 'ann@example.test' === ( $first['buyerEmail'] ?? '' ) && COINSNAPBBF_REFERRAL_CODE === ( $first['referralCode'] ?? '' ) && 'LightningNetwork' === ( $first['checkout']['defaultPaymentMethod'] ?? '' ) );
+t_ok( 'invoice metadata: form, name, e-mail, notes and the versions', 10 === ( $first['metadata']['form_id'] ?? null ) && 'Ann' === ( $first['metadata']['name'] ?? '' ) && 'ann@example.test' === ( $first['metadata']['email'] ?? '' ) && 'hi' === ( $first['metadata']['notes'] ?? '' ) && isset( $first['metadata']['form_title'] ) );
+t_ok( 'invoice: no return URL is sent (the page redirects itself after the payment is confirmed)', ! isset( $first['redirectUrl'] ) && ! isset( $first['redirectAutomatically'] ) );
 
 // One currency for the page and the invoice.
 t_ok( 'form currency: saved and supported is used, missing or unknown is USD (as the invoice always was)', 'BTC' === Pricing::form_currency( array( 'currency' => 'BTC' ) ) && 'USD' === Pricing::form_currency( array() ) && 'USD' === Pricing::form_currency( array( 'currency' => 'XYZ' ) ) && 'USD' === Pricing::form_currency( '' ) );

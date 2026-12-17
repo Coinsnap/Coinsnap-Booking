@@ -193,6 +193,28 @@ class CoinsnapBBF_Util_Pricing {
 	}
 
 	/**
+	 * The charged amount in the units coinsnap-core's create_invoice() takes.
+	 *
+	 * Core takes a whole number: sats for SATS, and hundredths for every other currency (it divides
+	 * by 100 itself, also for currencies without decimals). It has no unit below 1 BTC, so a BTC
+	 * amount is sent as the same amount in SATS; the invoice is then in SATS, and so is the record
+	 * the payment is checked against.
+	 *
+	 * @param string $amount   Amount as charge_amount() returns it.
+	 * @param string $currency Form currency.
+	 * @return array{0:int,1:string,2:string} [ amount for core, currency of the invoice, amount of the invoice as a decimal string ]
+	 */
+	public static function core_amount( string $amount, string $currency ): array {
+		$currency = strtoupper( $currency );
+		$decimals = self::decimals( $currency );
+		$minor    = (int) self::to_minor( $amount, $decimals );
+		if ( 'SATS' === $currency || 'BTC' === $currency ) {
+			return array( $minor, 'SATS', (string) $minor );
+		}
+		return array( 0 === $decimals ? $minor * 100 : $minor, $currency, $amount );
+	}
+
+	/**
 	 * The regular total (no discount) as a decimal string, or null.
 	 *
 	 * @param array  $prices   Saved prices of the selected products.
