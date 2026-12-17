@@ -295,7 +295,7 @@ table.products td { padding: 8px 10px; border-bottom: 1px solid #eee; vertical-a
   </div><!-- /.body -->
 
   <div class="ftr">
-    <?php esc_html_e( 'Sent by the Bitcoin Booking Form plugin &mdash; powered by Coinsnap.', 'coinsnap-bitcoin-booking-form' ); ?>
+    <?php esc_html_e( 'Sent by the Coinsnap Booking plugin &mdash; powered by Coinsnap.', 'coinsnap-bitcoin-booking-form' ); ?>
   </div>
 
 </div><!-- /.wrap -->
