@@ -2,10 +2,9 @@
 /**
  * Payment service: invoice creation and provider orchestration.
  *
- * This service builds the full invoice payload – including per-form redirect
- * URLs – by calling the Coinsnap or BTCPay API directly so we can inject the
- * checkout.redirectUrl field that coinsnap-core's create_invoice() does not
- * expose through the PaymentProviderInterface.
+ * The invoice itself is created by coinsnap-core's payment provider (Coinsnap or
+ * BTCPay Server); this service validates the booking, works out the amount, and
+ * stores the booking and payment rows.
  *
  * @package coinsnap-bitcoin-booking-form
  */
@@ -21,7 +20,6 @@ use CoinsnapBBF\DB\CoinsnapBBF_DB_Manager;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Pricing as Pricing;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Provider_Factory as ProviderFactory;
 use CoinsnapBBF\Util\CoinsnapBBF_Util_Rate_Limit;
-use CoinsnapCore\CoinsnapConstants;
 use CoinsnapCore\Database\PaymentTable;
 use CoinsnapCore\Webhook\InvoiceCheck;
 
@@ -135,7 +133,6 @@ class CoinsnapBBF_Services_Payment_Service {
 
 		$currency    = Pricing::form_currency( $payment_meta );
 		$success_url = esc_url_raw( $payment_meta['success_url'] ?? '' ) ?: home_url( '/' );
-		$cancel_url  = esc_url_raw( $payment_meta['cancel_url'] ?? '' );
 
 		// The amount charged: saved prices, Bitcoin discount applied, rounded for the currency. The same
 		// figure is sent to the payment server, recorded for the payment check, stored with the booking
@@ -177,29 +174,10 @@ class CoinsnapBBF_Services_Payment_Service {
 			);
 		}
 
-		if ( 'btcpay' === $provider_name ) {
-			$result = self::create_btcpay_invoice(
-				$settings,
-				$form_id,
-				(float) $amount,
-				$currency,
-				$email,
-				$success_url,
-				$cancel_url,
-				$metadata
-			);
-		} else {
-			$result = self::create_coinsnap_invoice(
-				$settings,
-				$form_id,
-				(float) $amount,
-				$currency,
-				$email,
-				$success_url,
-				$cancel_url,
-				$metadata
-			);
-		}
+		// The amount in the units core's create_invoice() takes, and the amount the payment server will report.
+		list( $core_amount, $core_currency, $recorded_amount ) = Pricing::core_amount( $amount, $currency );
+
+		$result = self::create_provider_invoice( $settings, $provider_name, $form_id, $core_amount, $core_currency, $email, $metadata );
 
 		// ── 7. Persist booking to custom DB table ─────────────────────────────── //
 
@@ -207,7 +185,7 @@ class CoinsnapBBF_Services_Payment_Service {
 			$inst = ProviderFactory::make_instance();
 
 			// What the payment server must report as paid for this invoice: exactly what was sent.
-			InvoiceCheck::record( $inst, (string) $result['invoice_id'], $amount, $currency );
+			InvoiceCheck::record( $inst, (string) $result['invoice_id'], $recorded_amount, $core_currency );
 
 			$booking_ok = CoinsnapBBF_DB_Manager::insert_booking(
 				(string) $result['invoice_id'],
@@ -375,177 +353,72 @@ class CoinsnapBBF_Services_Payment_Service {
 	}
 
 	/**
-	 * Create an invoice via the Coinsnap API.
+	 * Create the invoice with coinsnap-core's provider for the gateway chosen in the settings.
 	 *
-	 * @param array  $settings    Plugin settings.
-	 * @param int    $form_id     Form post ID.
-	 * @param float  $amount      Total amount (in fiat units).
-	 * @param string $currency    ISO currency code.
-	 * @param string $buyer_email Buyer e-mail address.
-	 * @param string $success_url Redirect URL after successful payment.
-	 * @param string $cancel_url  Redirect URL on cancel / expiry.
-	 * @param array  $metadata    Arbitrary metadata stored with the invoice.
-	 * @return array
+	 * Sent as before: amount, currency, the buyer's e-mail and the booking's metadata (core adds
+	 * metadata.buyerEmail and leaves out empty values). No return URL is sent: the page redirects
+	 * itself once the payment is confirmed.
+	 *
+	 * @param array  $settings      Plugin settings.
+	 * @param string $provider_name 'coinsnap' or 'btcpay'.
+	 * @param int    $form_id       Form post ID.
+	 * @param int    $core_amount   Amount in core's units (see Pricing::core_amount()).
+	 * @param string $core_currency Currency sent to the payment server.
+	 * @param string $buyer_email   Buyer e-mail address.
+	 * @param array  $metadata      Metadata stored with the invoice.
+	 * @return array { success: true, invoice_id: string, payment_url: string } or { success: false, message: string }
 	 */
-	private static function create_coinsnap_invoice(
+	private static function create_provider_invoice(
 		array $settings,
+		string $provider_name,
 		int $form_id,
-		float $amount,
-		string $currency,
+		int $core_amount,
+		string $core_currency,
 		string $buyer_email,
-		string $success_url,
-		string $cancel_url,
 		array $metadata
 	): array {
-		$api_key  = (string) ( $settings['coinsnap_api_key'] ?? '' );
-		$store_id = (string) ( $settings['coinsnap_store_id'] ?? '' );
-		$api_base = rtrim( $settings['coinsnap_api_base'] ?? CoinsnapConstants::DEFAULT_API_BASE, '/' );
+		$btcpay = 'btcpay' === $provider_name;
 
-		if ( ! $api_key || ! $store_id ) {
+		if ( $btcpay ) {
+			$configured = '' !== rtrim( (string) ( $settings['btcpay_host'] ?? '' ), '/' )
+				&& '' !== (string) ( $settings['btcpay_api_key'] ?? '' )
+				&& '' !== (string) ( $settings['btcpay_store_id'] ?? '' );
+		} else {
+			$configured = '' !== (string) ( $settings['coinsnap_api_key'] ?? '' )
+				&& '' !== (string) ( $settings['coinsnap_store_id'] ?? '' );
+		}
+		if ( ! $configured ) {
 			return array(
 				'success' => false,
-				'message' => __( 'Payment gateway is not configured. Please contact the site administrator.', 'coinsnap-bitcoin-booking-form' ),
+				'message' => $btcpay
+					? __( 'BTCPay Server is not configured. Please contact the site administrator.', 'coinsnap-bitcoin-booking-form' )
+					: __( 'Payment gateway is not configured. Please contact the site administrator.', 'coinsnap-bitcoin-booking-form' ),
 			);
 		}
 
-		$checkout = array(
-			'defaultPaymentMethod' => 'LightningNetwork',
+		$invoice = ProviderFactory::create( $btcpay ? 'btcpay' : 'coinsnap' )->create_invoice(
+			$form_id,
+			$core_amount,
+			$core_currency,
+			array(
+				'email'    => $buyer_email,
+				'metadata' => $metadata,
+			)
 		);
 
-		$payload = array(
-			'amount'       => $amount,
-			'currency'     => $currency,
-			'referralCode' => COINSNAPBBF_REFERRAL_CODE,
-			'buyerEmail'   => $buyer_email,
-			'metadata'     => $metadata,
-			'checkout'     => $checkout,
-		);
-
-		$endpoints = array(
-			$api_base . sprintf( CoinsnapConstants::COINSNAP_INVOICES_V1, rawurlencode( $store_id ) ),
-			$api_base . sprintf( CoinsnapConstants::COINSNAP_INVOICES_ALT, rawurlencode( $store_id ) ),
-		);
-
-		$args = array(
-			'method'  => 'POST',
-			'headers' => array(
-				'X-Api-Key'    => $api_key,
-				'Authorization'=> 'token ' . $api_key,
-				'Content-Type' => 'application/json',
-				'Accept'       => 'application/json',
-			),
-			'timeout' => 20,
-			'body'    => wp_json_encode( $payload ),
-		);
-
-		foreach ( $endpoints as $url ) {
-			$response = wp_remote_request( $url, $args );
-			if ( is_wp_error( $response ) ) {
-				continue;
-			}
-			$code = wp_remote_retrieve_response_code( $response );
-			$body = json_decode( wp_remote_retrieve_body( $response ), true );
-
-			if ( $code >= 200 && $code < 300 && is_array( $body )
-				&& ! empty( $body['id'] ) && ! empty( $body['checkoutLink'] ) ) {
-				return array(
-					'success'     => true,
-					'invoice_id'  => (string) $body['id'],
-					'payment_url' => (string) $body['checkoutLink'],
-				);
-			}
-		}
-
-		return array(
-			'success' => false,
-			'message' => __( 'Could not create a payment invoice. Please try again later.', 'coinsnap-bitcoin-booking-form' ),
-		);
-	}
-
-	/**
-	 * Create an invoice via the BTCPay Server API.
-	 *
-	 * @param array  $settings    Plugin settings.
-	 * @param int    $form_id     Form post ID.
-	 * @param float  $amount      Total amount (in fiat units).
-	 * @param string $currency    ISO currency code.
-	 * @param string $buyer_email Buyer e-mail address.
-	 * @param string $success_url Redirect URL after successful payment.
-	 * @param string $cancel_url  Redirect URL on cancel / expiry.
-	 * @param array  $metadata    Arbitrary metadata stored with the invoice.
-	 * @return array
-	 */
-	private static function create_btcpay_invoice(
-		array $settings,
-		int $form_id,
-		float $amount,
-		string $currency,
-		string $buyer_email,
-		string $success_url,
-		string $cancel_url,
-		array $metadata
-	): array {
-		$host     = rtrim( (string) ( $settings['btcpay_host'] ?? '' ), '/' );
-		$api_key  = (string) ( $settings['btcpay_api_key'] ?? '' );
-		$store_id = (string) ( $settings['btcpay_store_id'] ?? '' );
-
-		if ( ! $host || ! $api_key || ! $store_id ) {
+		if ( empty( $invoice['invoice_id'] ) || empty( $invoice['payment_url'] ) ) {
 			return array(
 				'success' => false,
-				'message' => __( 'BTCPay Server is not configured. Please contact the site administrator.', 'coinsnap-bitcoin-booking-form' ),
-			);
-		}
-
-		$checkout = array(
-			'defaultPaymentMethod' => 'BTC_LightningLike',
-		);
-
-		$payload = array(
-			'amount'   => $amount,
-			'currency' => $currency,
-			'metadata' => array_merge(
-				$metadata,
-				array( 'buyerEmail' => $buyer_email )
-			),
-			'checkout' => $checkout,
-		);
-
-		$url = $host . sprintf( CoinsnapConstants::BTCPAY_INVOICES, rawurlencode( $store_id ) );
-
-		$args = array(
-			'method'  => 'POST',
-			'headers' => array(
-				'Authorization' => 'token ' . $api_key,
-				'Content-Type'  => 'application/json',
-				'Accept'        => 'application/json',
-			),
-			'timeout' => 20,
-			'body'    => wp_json_encode( $payload ),
-		);
-
-		$response = wp_remote_request( $url, $args );
-		if ( is_wp_error( $response ) ) {
-			return array(
-				'success' => false,
-				'message' => __( 'Could not reach BTCPay Server. Please try again later.', 'coinsnap-bitcoin-booking-form' ),
-			);
-		}
-
-		$code = wp_remote_retrieve_response_code( $response );
-		$body = json_decode( wp_remote_retrieve_body( $response ), true );
-
-		if ( $code >= 200 && $code < 300 && is_array( $body )
-			&& ! empty( $body['id'] ) && ! empty( $body['checkoutLink'] ) ) {
-			return array(
-				'success'     => true,
-				'invoice_id'  => (string) $body['id'],
-				'payment_url' => (string) $body['checkoutLink'],
+				'message' => $btcpay
+					? __( 'Could not create a BTCPay invoice. Please try again later.', 'coinsnap-bitcoin-booking-form' )
+					: __( 'Could not create a payment invoice. Please try again later.', 'coinsnap-bitcoin-booking-form' ),
 			);
 		}
 
 		return array(
-			'success' => false,
-			'message' => __( 'Could not create a BTCPay invoice. Please try again later.', 'coinsnap-bitcoin-booking-form' ),
+			'success'     => true,
+			'invoice_id'  => (string) $invoice['invoice_id'],
+			'payment_url' => (string) $invoice['payment_url'],
 		);
 	}
 }
