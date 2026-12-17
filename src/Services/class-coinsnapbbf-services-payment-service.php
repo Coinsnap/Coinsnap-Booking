@@ -48,6 +48,48 @@ class CoinsnapBBF_Services_Payment_Service {
 	}
 
 	/**
+	 * The standard invoice fields (BTCPay/Coinsnap names) for a booking: what was booked, on which
+	 * form and page, and which plugin sent it. Core adds orderId, orderNumber, buyerName, customerName,
+	 * buyerEmail and itemDesc from the invoice data, and leaves out empty values.
+	 *
+	 * @param int    $form_id    Form post ID.
+	 * @param string $form_title Form title.
+	 * @param array  $products   Selected products (article_number, description, fiat_price).
+	 * @param string $currency   Form currency.
+	 * @param string $notes      The customer's notes.
+	 * @return array
+	 */
+	private static function standard_metadata( int $form_id, string $form_title, array $products, string $currency, string $notes ): array {
+		$line_items = array();
+		foreach ( $products as $product ) {
+			$price        = (float) ( $product['fiat_price'] ?? 0 );
+			$line_items[] = array(
+				'name'     => (string) ( $product['description'] ?? '' ),
+				'sku'      => (string) ( $product['article_number'] ?? '' ),
+				'quantity' => 1,
+				'price'    => $price,
+				'total'    => $price,
+				'currency' => $currency,
+			);
+		}
+		$page_url = wp_validate_redirect( (string) wp_get_referer(), '' );
+
+		return array(
+			'type'          => 'Bitcoin Booking',
+			'buyerMessage'  => $notes,
+			'itemCode'      => 'booking-form-' . $form_id,
+			'lineItems'     => $line_items,
+			'formId'        => (string) $form_id,
+			'formTitle'     => $form_title,
+			'pageUrl'       => is_string( $page_url ) ? $page_url : '',
+			'platform'      => 'wordpress',
+			'plugin'        => 'coinsnap-bitcoin-booking-form',
+			'pluginVersion' => defined( 'COINSNAPBBF_VERSION' ) ? COINSNAPBBF_VERSION : '',
+			'language'      => (string) get_locale(),
+		);
+	}
+
+	/**
 	 * Create a Bitcoin invoice from a checkout form submission.
 	 *
 	 * @param int   $form_id   CPT post ID.
@@ -158,6 +200,19 @@ class CoinsnapBBF_Services_Payment_Service {
 			self::get_version_info()
 		);
 
+		// The booking's own reference, sent as the order ID so the payment server's record and the
+		// booking can be matched, and the standard invoice fields the payment server's dashboard shows
+		// (next to the plugin's own keys above, which stay as they are).
+		$order_id    = 'booking_' . time() . '_' . wp_generate_password( 8, false );
+		$form_title  = trim( (string) get_the_title( $form_id ) );
+		$description = '' !== $form_title ? $form_title : __( 'Booking', 'coinsnap-bitcoin-booking-form' );
+		$metadata   += self::standard_metadata( $form_id, $form_title, $selected_products, $currency, $notes );
+		// The Bitcoin discount, when one applies: the line items carry the list prices, the invoice the amount charged.
+		$discount_total = round( array_sum( array_map( 'floatval', $saved_prices ) ) - (float) $amount, 8 );
+		if ( $discount_total > 0 ) {
+			$metadata['discountTotal'] = $discount_total;
+		}
+
 		// ── 6. Dispatch to the active payment gateway ─────────────────────────── //
 
 		$settings      = CoinsnapBBF_Admin_Settings::get_settings();
@@ -177,7 +232,11 @@ class CoinsnapBBF_Services_Payment_Service {
 		// The amount in the units core's create_invoice() takes, and the amount the payment server will report.
 		list( $core_amount, $core_currency, $recorded_amount ) = Pricing::core_amount( $amount, $currency );
 
-		$result = self::create_provider_invoice( $settings, $provider_name, $form_id, $core_amount, $core_currency, $email, $metadata );
+		$result = self::create_provider_invoice( $settings, $provider_name, $form_id, $core_amount, $core_currency, $email, $metadata, array(
+			'name'        => $name,
+			'description' => $description,
+			'order_id'    => $order_id,
+		) );
 
 		// ── 7. Persist booking to custom DB table ─────────────────────────────── //
 
@@ -366,6 +425,7 @@ class CoinsnapBBF_Services_Payment_Service {
 	 * @param string $core_currency Currency sent to the payment server.
 	 * @param string $buyer_email   Buyer e-mail address.
 	 * @param array  $metadata      Metadata stored with the invoice.
+	 * @param array  $invoice_fields Further fields for core's create_invoice(): name, description, order_id.
 	 * @return array { success: true, invoice_id: string, payment_url: string } or { success: false, message: string }
 	 */
 	private static function create_provider_invoice(
@@ -375,7 +435,8 @@ class CoinsnapBBF_Services_Payment_Service {
 		int $core_amount,
 		string $core_currency,
 		string $buyer_email,
-		array $metadata
+		array $metadata,
+		array $invoice_fields = array()
 	): array {
 		$btcpay = 'btcpay' === $provider_name;
 
@@ -400,9 +461,12 @@ class CoinsnapBBF_Services_Payment_Service {
 			$form_id,
 			$core_amount,
 			$core_currency,
-			array(
-				'email'    => $buyer_email,
-				'metadata' => $metadata,
+			array_merge(
+				$invoice_fields,
+				array(
+					'email'    => $buyer_email,
+					'metadata' => $metadata,
+				)
 			)
 		);
 

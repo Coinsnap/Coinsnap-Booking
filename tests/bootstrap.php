@@ -428,6 +428,15 @@ function get_post( $id ) {
 function get_post_meta( $id, $key = '', $single = false ) {
 	return $GLOBALS['t_meta'][ (int) $id ][ $key ] ?? '';
 }
+function wp_get_referer() {
+	return $GLOBALS['t_referer'] ?? false;
+}
+function wp_validate_redirect( $location, $fallback = '' ) {
+	return ( is_string( $location ) && 0 === strpos( $location, 'https://shop.test/' ) ) ? $location : $fallback;
+}
+function get_locale() {
+	return 'en_US';
+}
 function get_the_title( $id ) {
 	$p = get_post( $id );
 	return $p ? $p->post_title : '';
