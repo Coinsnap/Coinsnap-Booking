@@ -1,6 +1,6 @@
-![Coinsnap Bitcoin Booking Form](https://coinsnap.io/wp-content/uploads/2026/04/Wordpress-Bitcoin-Booking-Form.svg)
+![Coinsnap Booking](https://coinsnap.io/wp-content/uploads/2026/04/Wordpress-Bitcoin-Booking-Form.svg)
 
-# Coinsnap Bitcoin Booking Form
+# Coinsnap Booking
 
 * Contributors: coinsnap
 * Tags: bitcoin, lightning, booking, btcpay, coinsnap, payment gateway, accept bitcoin, bitcoin plugin, bitcoin payment processor, cryptocurrency
@@ -15,7 +15,7 @@ Generate and embed customizable Bitcoin Booking Forms on your WordPress site. Ac
 
 ## Description
 
-### Accept Bitcoin Payments for Bookings with Coinsnap Bitcoin Booking Form!
+### Accept Bitcoin Payments for Bookings with Coinsnap Booking!
 
 Create fully customizable booking forms and embed them anywhere on your WordPress website using a simple shortcode. Customers can browse your products or services, fill in their booking details, and pay directly in Bitcoin — all without leaving your site.
 
@@ -24,7 +24,7 @@ Payment processing is handled securely via **Coinsnap** or your own **BTCPay Ser
 ### Requirements:
 
 * A WordPress website (version 6.2 or higher)
-* The Coinsnap Bitcoin Booking Form plugin
+* The Coinsnap Booking plugin
 * A [Coinsnap account](https://app.coinsnap.io/register) **or** your own BTCPay Server
 
 ### Key Features:
@@ -47,7 +47,7 @@ Payment processing is handled securely via **Coinsnap** or your own **BTCPay Ser
 * **Coinsnap** — Sign up at [app.coinsnap.io](https://app.coinsnap.io/register), get your Store ID and API Key, and you're ready. No server required.
 * **BTCPay Server** — Connect to your own BTCPay Server using the one-click API Key generation wizard.
 
-### Why Coinsnap Bitcoin Booking Form?
+### Why Coinsnap Booking?
 
 * Open source and free
 * No programming knowledge required
@@ -73,7 +73,7 @@ Payment processing is handled securely via **Coinsnap** or your own **BTCPay Ser
 
 ## 1. Install from the GitHub page ##
 
-Download the Coinsnap Bitcoin Booking Form plugin from the [Coinsnap GitHub page](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form).
+Download the Coinsnap Booking plugin from the [Coinsnap GitHub page](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form).
 
 Find the green button labeled **Code**. When you click on it, the menu opens and **Download ZIP** appears. Download the latest version to your computer.
 
@@ -81,7 +81,7 @@ Then use the **Upload plugin** function in WordPress: go to **Plugins → Add Ne
 
 ### 1.1. Configure the Plugin ###
 
-After activation, go to **Bitcoin Bookings → Settings** in the WordPress admin sidebar.
+After activation, go to **Coinsnap Booking → Settings** in the WordPress admin sidebar.
 
 **Using Coinsnap:**
 
@@ -99,7 +99,7 @@ After activation, go to **Bitcoin Bookings → Settings** in the WordPress admin
 
 ### 1.2. Create a Booking Form ###
 
-Go to **Bitcoin Bookings → Booking Forms → Add New**. Give the form a title and add your products (name, price, currency) using the Products metabox. Publish the form.
+Go to **Coinsnap Booking → Booking Forms → Add New**. Give the form a title and add your products (name, price, currency) using the Products metabox. Publish the form.
 
 Copy the shortcode shown in the admin (e.g. `[coinsnap_booking_form id="42"]`) and paste it into any page, post, or widget area.
 
@@ -111,7 +111,7 @@ Open the page with your booking form, select a product, fill in the customer det
 
 ## 2. Install from the WordPress Plugin Directory ##
 
-Search for **Bitcoin Booking Form** under **Plugins → Add New Plugin** in your WordPress admin. Click **Install Now**, then **Activate**.
+Search for **Coinsnap Booking** under **Plugins → Add New Plugin** in your WordPress admin. Click **Install Now**, then **Activate**.
 
 From here on you can follow steps 1.1 to 1.3 and you will be ready to accept Bitcoin bookings in no time!
 

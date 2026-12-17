@@ -31,7 +31,7 @@ class CoinsnapBBF_Util_Provider_Factory {
 	public static function make_instance(): PluginInstance {
 		return new PluginInstance(
 			array(
-				'plugin_name'              => 'Coinsnap Bitcoin Booking Form',
+				'plugin_name'              => 'Coinsnap Booking',
 				'option_key'               => CoinsnapBBF_Constants::OPTION_KEY,
 				'webhook_key'              => CoinsnapBBF_Constants::WEBHOOK_KEY,
 				'rest_namespace'           => CoinsnapBBF_Constants::REST_NAMESPACE,

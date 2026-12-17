@@ -1,9 +1,9 @@
 <?php
 /*
- * Plugin Name:        Bitcoin Booking Form
+ * Plugin Name:        Coinsnap Booking
  * Plugin URI:         https://coinsnap.io/modules/bitcoin-booking/
  * Description:        Generate and embed customizable Bitcoin Booking Forms on your website. Customers can complete and pay bookings directly on your site with payment processing via Coinsnap or BTCPay Server.
- * Version:            1.0.0
+ * Version:            1.0.1
  * Author:             Coinsnap
  * Author URI:         https://coinsnap.io/
  * Text Domain:        coinsnap-bitcoin-booking-form
@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once __DIR__ . '/vendor/coinsnap/coinsnap-core/coinsnap-core.php';
 
 if ( ! defined( 'COINSNAPBBF_REFERRAL_CODE' ) ) { define( 'COINSNAPBBF_REFERRAL_CODE', 'D2HBK8' ); }
-if ( ! defined( 'COINSNAPBBF_VERSION' ) ) { define( 'COINSNAPBBF_VERSION', '1.0.0' ); }
+if ( ! defined( 'COINSNAPBBF_VERSION' ) ) { define( 'COINSNAPBBF_VERSION', '1.0.1' ); }
 if ( ! defined( 'COINSNAPBBF_PHP_VERSION' ) ) { define( 'COINSNAPBBF_PHP_VERSION', '7.4' ); }
 if ( ! defined( 'COINSNAP_CURRENCIES' ) ) { define( 'COINSNAP_CURRENCIES', array( 'EUR', 'USD', 'SATS', 'BTC', 'CAD', 'JPY', 'GBP', 'CHF', 'RUB' ) ); }
 if ( ! defined( 'COINSNAP_SERVER_URL' ) ) { define( 'COINSNAP_SERVER_URL', 'https://app.coinsnap.io' ); }

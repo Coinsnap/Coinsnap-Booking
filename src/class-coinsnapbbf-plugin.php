@@ -147,7 +147,7 @@ class CoinsnapBBF_Plugin {
 		if ( \coinsnapbbf_core_ok() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		echo '<div class="notice notice-error"><p>' . esc_html__( 'Bitcoin Booking Form: another plugin loaded an older Coinsnap library. Bookings cannot be paid until all Coinsnap plugins are updated.', 'coinsnap-bitcoin-booking-form' ) . '</p></div>';
+		echo '<div class="notice notice-error"><p>' . esc_html__( 'Coinsnap Booking: another plugin loaded an older Coinsnap library. Bookings cannot be paid until all Coinsnap plugins are updated.', 'coinsnap-bitcoin-booking-form' ) . '</p></div>';
 	}
 
 	/**

@@ -41,7 +41,7 @@ class CoinsnapBBF_Services_Payment_Service {
 		$version_info = [
 			'wpVersion'  => get_bloginfo('version'),
 			'version'    => defined( 'COINSNAPBBF_VERSION' ) ? COINSNAPBBF_VERSION : 'unknown',
-			'title'      => 'Coinsnap Bitcoin Booking Form',
+			'title'      => 'Coinsnap Booking',
 		];
 
 		return $version_info;

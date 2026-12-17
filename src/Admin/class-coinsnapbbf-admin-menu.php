@@ -31,14 +31,17 @@ class CoinsnapBBF_Admin_Menu {
 	 * @return void
 	 */
 	public static function register(): void {
+		// Menu icon, source in assets/images/menu-icon.svg. WordPress recolours a menu icon by rewriting
+		// double-quoted fill attributes only, so the outline sits in a mask and the painted rect takes the colour.
+		$menu_icon = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDI0IDI0Ij48bWFzayBpZD0ibSI+PGcgZmlsbD0nbm9uZScgc3Ryb2tlPScjZmZmJyBzdHJva2Utd2lkdGg9JzEuOScgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJz48cmVjdCB4PSIzIiB5PSI1IiB3aWR0aD0iMTgiIGhlaWdodD0iMTYiIHJ4PSIyIi8+PHBhdGggZD0iTTcgM3Y0TTE3IDN2NE0zIDEwaDE4TTggMTRoMU0xMiAxNGgxTTE2IDE0aDFNOCAxN2gxTTEyIDE3aDEiLz48L2c+PC9tYXNrPjxyZWN0IHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0iI2E3YWFhZCIgbWFzaz0idXJsKCNtKSIvPjwvc3ZnPg==';
 		add_menu_page(
-			__( 'Bitcoin Bookings', 'coinsnap-bitcoin-booking-form' ),
-			__( 'Bitcoin Bookings', 'coinsnap-bitcoin-booking-form' ),
+			__( 'Coinsnap Booking', 'coinsnap-bitcoin-booking-form' ),
+			__( 'Coinsnap Booking', 'coinsnap-bitcoin-booking-form' ),
 			'manage_options',
 			CoinsnapBBF_Constants::MENU_SLUG,
 			array( __CLASS__, 'render_bookings_page' ),
-			'dashicons-calendar-alt',
-			30
+			$menu_icon,
+			100.05 // One block for all Coinsnap plugins: Paywall .01, Donation .02, Invoice Form .03, Crowdfunding .04, Booking Form .05, Pay-per-comment .06, Voting .07.
 		);
 
 		add_submenu_page(
