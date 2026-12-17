@@ -360,6 +360,14 @@ t_ok( 'JPY form: 10% off 500 is 450 JPY, sent and recorded as 450', 450 == end( 
 $first = $sent[0]['body'] ?? array();
 t_ok( 'invoice: buyer e-mail, referral code and Lightning as the default method', 'ann@example.test' === ( $first['buyerEmail'] ?? '' ) && COINSNAPBBF_REFERRAL_CODE === ( $first['referralCode'] ?? '' ) && 'LightningNetwork' === ( $first['checkout']['defaultPaymentMethod'] ?? '' ) );
 t_ok( 'invoice metadata: form, name, e-mail, notes and the versions', 10 === ( $first['metadata']['form_id'] ?? null ) && 'Ann' === ( $first['metadata']['name'] ?? '' ) && 'ann@example.test' === ( $first['metadata']['email'] ?? '' ) && 'hi' === ( $first['metadata']['notes'] ?? '' ) && isset( $first['metadata']['form_title'] ) );
+// The standard invoice fields the payment server's dashboard shows (order reference, customer, what was booked).
+$m = $first['metadata'] ?? array();
+t_ok( 'invoice: a booking reference is sent as the order ID, at the top level and in the metadata', 1 === preg_match( '/^booking_\d+_/', (string) ( $first['orderId'] ?? '' ) ) && ( $first['orderId'] ?? '' ) === ( $m['orderId'] ?? null ) && ( $first['orderId'] ?? '' ) === ( $m['orderNumber'] ?? null ) );
+t_ok( 'invoice metadata: the customer name and the form title as the description', 'Ann' === ( $m['customerName'] ?? '' ) && 'Ann' === ( $m['buyerName'] ?? '' ) && '' !== ( $m['itemDesc'] ?? '' ) && ( $m['itemDesc'] ?? '' ) === ( $m['formTitle'] ?? null ) );
+t_ok( 'invoice metadata: the plugin, the form and the notes', 'wordpress' === ( $m['platform'] ?? '' ) && 'coinsnap-bitcoin-booking-form' === ( $m['plugin'] ?? '' ) && COINSNAPBBF_VERSION === ( $m['pluginVersion'] ?? '' ) && '10' === ( $m['formId'] ?? '' ) && 'booking-form-10' === ( $m['itemCode'] ?? '' ) && 'hi' === ( $m['buyerMessage'] ?? '' ) && 'Bitcoin Booking' === ( $m['type'] ?? '' ) );
+t_ok( 'invoice metadata: one line item per booked product, at its saved price', is_array( $m['lineItems'] ?? null ) && count( $m['lineItems'] ) >= 1 && isset( $m['lineItems'][0]['name'], $m['lineItems'][0]['price'], $m['lineItems'][0]['currency'] ) && 1 === $m['lineItems'][0]['quantity'] );
+t_ok( 'invoice metadata: the Bitcoin discount is the list prices minus the amount charged', isset( $m['discountTotal'] ) && abs( array_sum( array_column( $m['lineItems'], 'total' ) ) - (float) $m['discountTotal'] - (float) $first['amount'] ) < 0.00001 );
+t_ok( 'invoice metadata: no page URL when the request names none or a foreign one', ! isset( $m['pageUrl'] ) );
 t_ok( 'invoice: no return URL is sent (the page redirects itself after the payment is confirmed)', ! isset( $first['redirectUrl'] ) && ! isset( $first['redirectAutomatically'] ) );
 
 // One currency for the page and the invoice.
