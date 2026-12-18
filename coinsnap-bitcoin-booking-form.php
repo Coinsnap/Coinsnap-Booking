@@ -1,7 +1,7 @@
 <?php
 /*
  * Plugin Name:        Coinsnap Booking
- * Plugin URI:         https://coinsnap.io/modules/bitcoin-booking/
+ * Plugin URI:         https://coinsnap.io/modules/wp-plugins/
  * Description:        Generate and embed customizable Bitcoin Booking Forms on your website. Customers can complete and pay bookings directly on your site with payment processing via Coinsnap or BTCPay Server.
  * Version:            1.0.1
  * Author:             Coinsnap
