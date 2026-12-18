@@ -1,147 +1,153 @@
-![Coinsnap Booking](https://coinsnap.io/wp-content/uploads/2026/04/Wordpress-Bitcoin-Booking-Form.svg)
+# Coinsnap Booking for WordPress
 
-# Coinsnap Booking
+**Bitcoin booking plugin for WordPress — take bookings and get paid with Bitcoin and Lightning using Coinsnap or your own BTCPay Server.**
 
-* Contributors: coinsnap
-* Tags: bitcoin, lightning, booking, btcpay, coinsnap, payment gateway, accept bitcoin, bitcoin plugin, bitcoin payment processor, cryptocurrency
-* Requires at least: 6.2
-* Tested up to: 7.0
-* Requires PHP: 7.4
-* Stable tag: 1.0.0
-* License: GPL2
-* License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Coinsnap Booking adds booking forms to a WordPress website. You define the products or services that can be booked and their prices, place the form on any page with a shortcode, and the customer books and pays in one step.
 
-Generate and embed customizable Bitcoin Booking Forms on your WordPress site. Accept Bitcoin payments via Coinsnap or BTCPay Server.
+Customers pick a product, enter their details and pay in the Coinsnap checkout that opens on the same page. Payments can be made via **Lightning or Bitcoin on-chain**.
 
-## Description
+The plugin is useful for anyone who sells appointments, seats, rentals, courses or services and wants to offer Bitcoin as a payment option.
 
-### Accept Bitcoin Payments for Bookings with Coinsnap Booking!
+Coinsnap is **Bitcoin payment software for merchants** and a brand of **Onlineshop24 d.o.o., Serbia**.
 
-Create fully customizable booking forms and embed them anywhere on your WordPress website using a simple shortcode. Customers can browse your products or services, fill in their booking details, and pay directly in Bitcoin — all without leaving your site.
+## Key features
 
-Payment processing is handled securely via **Coinsnap** or your own **BTCPay Server**.
+- Accept **Bitcoin and Lightning payments for bookings**
+- Create multiple booking forms, each with its own products and prices
+- Price each product in EUR, USD, GBP, CAD, JPY, CHF, BTC or SATS
+- Place forms anywhere in WordPress with a shortcode
+- Checkout opens on your page; the customer is not sent away
+- Support for **Coinsnap** and **BTCPay Server**
+- BTCPay Server setup wizard
+- Optional **Bitcoin discount** as a fixed amount or percentage
+- All Bookings page with status, date, customer details and amount, with filters
+- Booking status (Pending, Settled, Expired, Cancelled) updated automatically by webhook
+- Email notification to the merchant when a booking is paid
+- Payment transaction overview in WordPress
+- Log page for webhook and payment troubleshooting
+- Light and dark form themes
+- **Non-custodial / self-custody** payment model
 
-### Requirements:
+## Current release
 
-* A WordPress website (version 6.2 or higher)
-* The Coinsnap Booking plugin
-* A [Coinsnap account](https://app.coinsnap.io/register) **or** your own BTCPay Server
+The current version is **1.0.1**.
 
-### Key Features:
+- WordPress **6.2 or newer**
+- PHP **7.4 or newer**
+- Tested up to **WordPress 7.2**
 
-* **Custom Booking Forms** — Create unlimited booking forms as WordPress custom post types, each with their own products, prices, and configuration.
-* **Product Management** — Define multiple products or services per form with individual prices and currencies.
-* **Shortcode Embedding** — Place any booking form anywhere on your site with `[coinsnap_booking_form id="123"]`.
-* **Bitcoin & Lightning Payments** — Customers pay via the Coinsnap checkout iframe — no redirect, no friction.
-* **Two Payment Providers** — Use Coinsnap (no server required) or self-hosted BTCPay Server.
-* **Booking Management** — Dedicated admin page listing all bookings with status, date, customer info, and amount. Filterable and paginated.
-* **Real-time Status Updates** — Booking statuses (Pending, Settled, Expired, Cancelled) update automatically via webhooks and frontend polling.
-* **Merchant Email Notifications** — Receive an email notification the moment a booking payment is settled.
-* **Transactions Page** — Unified payment history across all booking forms.
-* **Logs Page** — Built-in logging for debugging webhook events and payment issues.
-* **Modern Admin UI** — Card-based settings page with connection status badge, provider toggle, and BTCPay setup wizard.
-* **Bitcoin Discount** — Offer a percentage or fixed discount to customers who pay in Bitcoin.
+The plugin is not in the WordPress Plugin Directory yet. Install it from this repository.
 
-### Two Operating Modes:
+## How it works
 
-* **Coinsnap** — Sign up at [app.coinsnap.io](https://app.coinsnap.io/register), get your Store ID and API Key, and you're ready. No server required.
-* **BTCPay Server** — Connect to your own BTCPay Server using the one-click API Key generation wizard.
+1. Install and activate the plugin.
+2. Connect **Coinsnap** or your own **BTCPay Server**.
+3. Create a booking form and add its products with prices.
+4. Add the generated shortcode to a WordPress page.
+5. The customer picks a product, enters their details and pays via Lightning or on-chain Bitcoin.
+6. The booking is marked as settled and you receive an email.
 
-### Why Coinsnap Booking?
+## Shortcode
 
-* Open source and free
-* No programming knowledge required
-* Payments go directly to your Bitcoin wallet
-* GDPR-friendly — no unnecessary data storage
-* Webhook signature verification for security
-* Continuous development and support
+`[coinsnap_booking_form id="123"]`
 
-### More Information
+Replace `123` with the ID of your booking form.
 
-* Product page: [https://coinsnap.io/modules/bitcoin-booking/](https://coinsnap.io/modules/bitcoin-booking/)
-* Documentation: [https://docs.coinsnap.io/](https://docs.coinsnap.io/)
-* GitHub: [https://github.com/Coinsnap/coinsnap-bitcoin-booking-form](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form)
+## Coinsnap or BTCPay Server
 
-### Documentation:
+The plugin supports two payment-provider setups:
 
-* [Coinsnap API (1.0) documentation](https://docs.coinsnap.io/)
-* [Frequently Asked Questions](https://coinsnap.io/help/coinsnap-faq/)
-* [Terms and Conditions](https://coinsnap.io/info/general-terms-and-conditions/)
-* [Privacy Policy](https://coinsnap.io/info/privacy-policy/)
+- **Coinsnap** — for users who want to accept Bitcoin and Lightning without operating their own payment infrastructure.
+- **BTCPay Server** — for users who want to connect their own self-hosted BTCPay Server.
 
-# Installation #
+## Bitcoin discount
 
-## 1. Install from the GitHub page ##
+You can optionally offer a discount to customers who pay with Bitcoin, either as a **fixed amount** or as a **percentage**. The discount is applied before the Bitcoin invoice is created.
 
-Download the Coinsnap Booking plugin from the [Coinsnap GitHub page](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form).
+## Settlement
 
-Find the green button labeled **Code**. When you click on it, the menu opens and **Download ZIP** appears. Download the latest version to your computer.
+With Coinsnap, payments can be settled to a compatible Bitcoin or Lightning wallet. One option is the [Coinsnap Wallet](https://coinsnap.io/wallet/).
 
-Then use the **Upload plugin** function in WordPress: go to **Plugins → Add New Plugin → Upload Plugin**, select the ZIP and click **Install Now**. Activate the plugin when prompted.
+Depending on the merchant setup and supported partner integrations, Bitcoin payments can also be converted and settled to a bank account.
 
-### 1.1. Configure the Plugin ###
+Coinsnap follows a non-custodial approach and does not hold merchant Bitcoin.
 
-After activation, go to **Coinsnap Booking → Settings** in the WordPress admin sidebar.
+## Installation
 
-**Using Coinsnap:**
+1. Download this repository as a ZIP archive.
+2. In WordPress, go to **Plugins → Add New → Upload Plugin**, select the ZIP and click **Install Now**.
+3. Activate the plugin.
+4. Go to **Coinsnap Booking → Settings** and connect Coinsnap (Store ID and API Key from your [Coinsnap account](https://app.coinsnap.io/login)) or BTCPay Server (enter the server URL and click **Generate API Key**).
+5. Go to **Coinsnap Booking → Booking Forms → Add New**, add your products and publish the form.
+6. Add the form's shortcode to a WordPress page.
+7. Make a test booking before sharing the page with customers.
 
-1. Select **Coinsnap** as your payment provider.
-2. Enter your **Store ID** and **API Key** from your [Coinsnap dashboard](https://app.coinsnap.io/login) under **Store Settings**.
-3. Click **Save Changes**. The connection badge will turn green if credentials are correct and the webhook is registered.
+## Resources
 
-**Using BTCPay Server:**
+- [Coinsnap website](https://coinsnap.io/)
+- [Coinsnap Wallet](https://coinsnap.io/wallet/)
+- [Coinsnap API documentation](https://docs.coinsnap.io/)
+- [Coinsnap merchant account](https://app.coinsnap.io/register)
+- [Telegram community and support](https://t.me/coinsnap)
 
-1. Select **BTCPay Server** as your payment provider.
-2. Enter your **BTCPay Server URL**.
-3. Click **Generate API Key** — you will be redirected to your BTCPay Server to authorize the plugin automatically.
-4. After authorization you are returned to the settings page with the API Key and Store ID pre-filled.
-5. Click **Save Changes**.
+> **Brand note:** Coinsnap is Bitcoin payment software for merchants and is not the provider of the similarly named coin identifier app "CoinSnap".
 
-### 1.2. Create a Booking Form ###
+## Frequently Asked Questions
 
-Go to **Coinsnap Booking → Booking Forms → Add New**. Give the form a title and add your products (name, price, currency) using the Products metabox. Publish the form.
+### Do I need a Coinsnap account?
 
-Copy the shortcode shown in the admin (e.g. `[coinsnap_booking_form id="42"]`) and paste it into any page, post, or widget area.
+You need either a [Coinsnap account](https://app.coinsnap.io/register) or your own BTCPay Server.
 
-## YOU ARE SET TO ACCEPT BITCOIN BOOKINGS NOW! To be sure all works fine, you should now... ##
+### Can customers pay with both Lightning and Bitcoin on-chain?
 
-### 1.3. Test a Booking ###
+Yes. The payment flow supports both Lightning and Bitcoin on-chain.
 
-Open the page with your booking form, select a product, fill in the customer details, and click the payment button. The Coinsnap checkout iframe will appear. Complete a test payment to verify the full flow.
+### Can I have multiple booking forms?
 
-## 2. Install from the WordPress Plugin Directory ##
+Yes. Each form is a separate WordPress post with its own products and shortcode.
 
-Search for **Coinsnap Booking** under **Plugins → Add New Plugin** in your WordPress admin. Click **Install Now**, then **Activate**.
+### Which currencies can I price in?
 
-From here on you can follow steps 1.1 to 1.3 and you will be ready to accept Bitcoin bookings in no time!
+EUR, USD, GBP, CAD, JPY and CHF, plus BTC and SATS. The currency is set per product.
 
-# Upgrade Notice #
+### Where can I see all bookings?
 
-Follow updates on the plugin's GitHub page:
+Go to **Coinsnap Booking → All Bookings** for a table of every booking with status, customer details and amount.
 
-[https://github.com/Coinsnap/coinsnap-bitcoin-booking-form](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form)
+### Do I need my own Lightning node?
 
-# Frequently Asked Questions #
+No. When using Coinsnap, you do not need to operate your own Lightning node or Bitcoin payment server.
 
-Plugin's page on Coinsnap website: [https://coinsnap.io/modules/bitcoin-booking/](https://coinsnap.io/modules/bitcoin-booking/)
+### Does Coinsnap hold my Bitcoin?
 
-# Changelog #
+No. Coinsnap follows a non-custodial / self-custody approach and does not hold merchant Bitcoin.
 
-#### 1.0.0 :: 2026-04-24
-* Initial release.
-* Create and manage booking forms as WordPress custom post types.
-* Add unlimited products per form with individual prices and currencies.
-* Embed forms via `[coinsnap_booking_form id="X"]` shortcode.
-* Bitcoin & Lightning payments via Coinsnap or BTCPay Server.
-* Coinsnap checkout iframe — no page redirect required.
-* Real-time booking status via webhooks (Coinsnap & BTCPay) and frontend polling.
-* Webhook signature verification for security.
-* All Bookings admin page with filtering by status, date, and booking form.
-* Merchant email notification on payment settlement.
-* Transactions page for unified payment history.
-* Logs page for debugging.
-* Modern card-based settings page with connection status badge.
-* BTCPay Server one-click API Key generation wizard.
-* Bitcoin Discount feature (percentage or fixed amount).
-* Light and Dark theme support for embedded forms.
-* Debug Tools: re-register webhook button, disable webhook verification toggle, ngrok URL field for local development.
+### How do I debug payment or webhook issues?
+
+In **Settings**, set **Log Level** to **Debug**, then look at **Coinsnap Booking → Logs**.
+
+### Is the plugin open source?
+
+Yes. The plugin is open source under GPL-2.0.
+
+## Development
+
+The payment layer (Coinsnap and BTCPay Server API, webhook signatures and registration, the BTCPay connect flow, and the settings, transactions and logs screens) comes from the shared library [coinsnap-core](https://github.com/Coinsnap/coinsnap-core), installed with Composer and committed in `vendor/`, so the plugin works as downloaded. The main plugin file includes `vendor/coinsnap/coinsnap-core/coinsnap-core.php` directly (never `vendor/autoload.php`): when several Coinsnap plugins are active, the newest bundled copy runs.
+
+To update the library: change the version in `composer.json`, run `composer update coinsnap/coinsnap-core`, commit `composer.json`, `composer.lock` and `vendor/`, then run the tests.
+
+Tests are plain PHP, no WordPress needed:
+
+- `php tests/unit-test.php`
+- `php tests/core-bundle-test.php` (`--verify` reinstalls from the lock file and compares)
+
+## Changelog
+
+### 1.0.1 — 2026-12-17
+- The plugin is now called "Coinsnap Booking" and has a new icon in the WordPress menu. All Coinsnap plugins are listed together in the menu.
+- Payments, settings and the webhook now run on the shared Coinsnap payment library that all Coinsnap plugins use.
+- Invoices carry the plugin name and version, so payments show their source in Coinsnap.
+- Issues reported by the WordPress Plugin Check are resolved.
+
+### 1.0.0 — 2026-04-24
+- Initial release.

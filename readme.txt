@@ -58,7 +58,7 @@ Payment processing is handled securely via **Coinsnap** or your own **BTCPay Ser
 
 * Product page: [https://coinsnap.io/modules/bitcoin-booking/](https://coinsnap.io/modules/bitcoin-booking/)
 * Documentation: [https://docs.coinsnap.io/](https://docs.coinsnap.io/)
-* GitHub: [https://github.com/Coinsnap/coinsnap-bitcoin-booking-form](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form)
+* GitHub: [https://github.com/Coinsnap/bitcoin-booking-form](https://github.com/Coinsnap/bitcoin-booking-form)
 
 
 == Installation ==
@@ -69,7 +69,7 @@ Search for **Coinsnap Booking** under **Plugins → Add New Plugin** in your Wor
 
 = 2. Install via ZIP Upload =
 
-Download the plugin ZIP from the [GitHub releases page](https://github.com/Coinsnap/coinsnap-bitcoin-booking-form) and upload it via **Plugins → Add New Plugin → Upload Plugin**.
+Download the plugin ZIP from the [GitHub releases page](https://github.com/Coinsnap/bitcoin-booking-form) and upload it via **Plugins → Add New Plugin → Upload Plugin**.
 
 = 3. Configure the Plugin =
 
@@ -114,7 +114,7 @@ Log in to [app.coinsnap.io](https://app.coinsnap.io/login), navigate to **Store 
 
 = What currencies are supported? =
 
-Supported fiat currencies include EUR, USD, GBP, CAD, JPY, CHF, RUB. Crypto units BTC and SATS are also available. The currency is set per-product when creating a booking form.
+Supported fiat currencies are EUR, USD, GBP, CAD, JPY and CHF. Crypto units BTC and SATS are also available. The currency is set per-product when creating a booking form.
 
 = Can I have multiple booking forms? =
 
