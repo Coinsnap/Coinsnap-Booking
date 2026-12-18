@@ -56,7 +56,7 @@ Payment processing is handled securely via **Coinsnap** or your own **BTCPay Ser
 
 = More Information =
 
-* Product page: [https://coinsnap.io/modules/bitcoin-booking/](https://coinsnap.io/modules/bitcoin-booking/)
+* Coinsnap WordPress plugins: [https://coinsnap.io/modules/wp-plugins/](https://coinsnap.io/modules/wp-plugins/)
 * Documentation: [https://docs.coinsnap.io/](https://docs.coinsnap.io/)
 * GitHub: [https://github.com/Coinsnap/bitcoin-booking-form](https://github.com/Coinsnap/bitcoin-booking-form)
 
