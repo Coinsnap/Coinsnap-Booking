@@ -82,7 +82,7 @@ function coinsnapbbf_uninstall_site(): void {
 
 	foreach ( $tables as $table ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.SchemaChange -- Uninstall: intentional DDL to remove plugin tables.
-		$wpdb->query( "DROP TABLE IF EXISTS `{$table}`" );
+		$wpdb->query($wpdb->prepare("DROP TABLE IF EXISTS %i",$table));
 	}
 
 	// Delete all plugin options. coinsnap_core_records_since is shared by every Coinsnap plugin and stays.
