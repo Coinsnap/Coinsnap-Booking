@@ -12,8 +12,6 @@
  * Requires PHP:       7.4
  * License:            GPL2
  * License URI:        https://www.gnu.org/licenses/gpl-2.0.html
- *
- * Network:            true
  */
 
 declare(strict_types=1);
